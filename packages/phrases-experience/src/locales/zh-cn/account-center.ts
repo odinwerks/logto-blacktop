@@ -65,7 +65,6 @@ const account_center = {
     passkeys_count_other: '{{count}} 个通行密钥',
     backup_codes_count_one: '{{count}} 个备用码',
     backup_codes_count_other: '{{count}} 个备用码',
-    view: '查看',
     manage: '管理',
     turn_on_2_step_verification_description: '增加一层额外的安全保护。登录时将要求进行第二步验证。',
     two_step_verification_incomplete_description: '两步验证已开启，但尚未生效。',
@@ -93,6 +92,12 @@ const account_center = {
     email_removed: '邮箱地址已成功移除。',
     phone_removed: '手机号已成功移除。',
     username_removed: '用户名已成功移除。',
+    remove_email_verification_code_confirmation_title: '移除邮箱验证码',
+    remove_email_verification_code_confirmation_description:
+      '你将不再通过此邮箱接收两步验证码。该邮箱仍会保留在你的账户中。',
+    remove_phone_verification_code_confirmation_title: '移除手机验证码',
+    remove_phone_verification_code_confirmation_description:
+      '你将不再通过此手机号接收两步验证码。该手机号仍会保留在你的账户中。',
     trusted_devices: {
       title: 'MFA 受信任设备',
       current_device: '当前设备',

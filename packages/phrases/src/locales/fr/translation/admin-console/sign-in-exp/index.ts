@@ -112,10 +112,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'Cette expression de source figure déjà dans la liste.',
     coop_tip:
       'Isolez votre interface de connexion personnalisée des fenêtres d’autres origines. Appliqué uniquement lorsque les ressources UI personnalisées sont servies.',
-    coop_unsafe_none: 'Non défini (par défaut)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (recommandé)',
+    coop_unsafe_none: 'Non défini (aucun en-tête)',
     coop_warning:
-      'Les applications qui ouvrent la page de connexion dans une fenêtre contextuelle d’une autre origine et utilisent window.opener cesseront de fonctionner. same-origin coupe aussi les fenêtres contextuelles que votre interface personnalisée ouvre elle-même, comme les fenêtres de connexion sociale.',
+      'Les applications qui ouvrent la page de connexion dans une fenêtre contextuelle et utilisent window.opener cesseront de fonctionner. Les fenêtres contextuelles ouvertes par votre interface personnalisée perdent aussi window.opener lorsqu’elles reviennent vers votre interface personnalisée, par exemple sur un callback de connexion sociale. Avec same-origin, elles le perdent dès leur ouverture.',
   },
   account_center: {
     recent_authentication: {
@@ -195,8 +194,6 @@ const sign_in_exp = {
       social: 'Identités sociales',
       password: 'Mot de passe',
       mfa: 'Authentification multifacteur',
-      mfa_description:
-        'Permettez aux utilisateurs de gérer leurs méthodes MFA depuis le centre de compte.',
       passkey: 'Passkey',
       username: "Nom d'utilisateur",
       name: 'Nom',
@@ -249,9 +246,9 @@ const sign_in_exp = {
       flows_title: "Intégrer des flux de paramètres de sécurité prêts à l'emploi",
       single_task_flows_title: "Intégrer un flux de tâche unique prêt à l'emploi",
       flows_description:
-        'Combinez votre domaine avec le chemin pour former votre URL de paramètres de compte (par exemple, https://auth.foo.com/account/email). Ajoutez éventuellement `redirect=` pour renvoyer les utilisateurs à votre application après une mise à jour réussie, `show_success=true` pour garder la page de succès visible, `ui_locales=` pour remplacer la langue par défaut, ou `identifier=` pour pré-remplir la nouvelle valeur sur la route d’e-mail, de téléphone ou de nom d’utilisateur.',
+        'Combinez votre domaine avec le chemin pour former votre URL de paramètres de compte (par exemple, https://auth.foo.com/account/email). Ajoutez éventuellement `redirect=` pour renvoyer les utilisateurs à votre application après une mise à jour réussie, `show_success=true` pour garder la page de succès visible, `ui_locales=` pour remplacer la langue par défaut, `login_hint=` pour pré-remplir l’identifiant sur la page de connexion, ou `identifier=` pour pré-remplir la nouvelle valeur sur la route d’e-mail, de téléphone ou de nom d’utilisateur.',
       single_task_flows_description:
-        "Dirigez les utilisateurs directement vers un flux spécifique (par exemple, la liaison d'email). Vous pouvez éventuellement ajouter `redirect=` pour renvoyer les utilisateurs à votre application après une mise à jour réussie, `show_success=true` pour garder la page de succès visible, `ui_locales=` pour remplacer la langue par défaut, ou `identifier=` pour pré-remplir la nouvelle valeur sur la route d'e-mail, de téléphone ou de nom d'utilisateur.",
+        "Dirigez les utilisateurs directement vers un flux spécifique (par exemple, la liaison d'email). Vous pouvez éventuellement ajouter `redirect=` pour renvoyer les utilisateurs à votre application après une mise à jour réussie, `show_success=true` pour garder la page de succès visible, `ui_locales=` pour remplacer la langue par défaut, `login_hint=` pour pré-remplir l'identifiant sur la page de connexion, ou `identifier=` pour pré-remplir la nouvelle valeur sur la route d'e-mail, de téléphone ou de nom d'utilisateur.",
       tooltips: {
         email: 'Mettre à jour votre adresse e-mail principale',
         phone: 'Mettre à jour votre numéro de téléphone principal',

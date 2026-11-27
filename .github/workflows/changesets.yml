@@ -22,7 +22,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Import GPG key

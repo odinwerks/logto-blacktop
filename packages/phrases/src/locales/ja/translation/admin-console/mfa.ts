@@ -25,18 +25,17 @@ const mfa = {
   phone_verification_code: 'SMS認証コード',
   phone_verification_code_description:
     'SMS認証コードを受信して確認するために電話番号をリンクします。',
+  verification_code_enrollment: 'メール/SMS による2段階認証',
+  verification_code_enrollment_implicit:
+    '確認済みのメールアドレスまたは電話番号を持つすべてのユーザー',
+  verification_code_enrollment_explicit: '設定したユーザーのみ',
+  verification_code_enrollment_explicit_confirmation:
+    'メールおよび SMS の認証コードは、設定したユーザーに対してのみ2段階認証として扱われます。設定していないユーザーは2段階認証の要素としてこれらを使えなくなり、他の要素を持たないユーザーは MFA を持たないものとして扱われます。メールアドレスまたは電話番号のみで2段階認証を有効にしていたユーザーには、認証方法を追加するまでアカウントセンターに「設定が完了していません」という通知が表示されます。続行してもよろしいですか？',
+  verification_code_enrollment_implicit_confirmation:
+    '確認済みのメールアドレスまたは電話番号を持つすべてのユーザーが、設定していなくてもそれを2段階認証に使用します。続行してもよろしいですか？',
   policy: 'ポリシー',
   policy_description: 'サインインおよびサインアップフローのためのMFAポリシーを設定します。',
-  two_step_sign_in_policy: 'サインイン時の2段階認証ポリシー',
-  user_controlled: 'ユーザーは自分でMFAを有効または無効にできます',
-  user_controlled_tip:
-    'ユーザーは最初のサインインまたはサインアップ時にMFAのセットアップをスキップしたり、アカウント設定で有効/無効にしたりできます。',
-  mandatory: 'ユーザーは常にサインイン時にMFAの使用が必要です',
-  mandatory_tip:
-    'ユーザーは最初のサインインまたはサインアップ時にMFAを設定し、将来のすべてのサインインでそれを使用する必要があります。',
   require_mfa: 'MFA を要求',
-  require_mfa_label:
-    'アプリケーションにアクセスするために 2 段階認証を必須にするには、これを有効にします。無効にすると、ユーザーは自分で MFA を有効にするかどうかを決めることができます。',
   require_mfa_optional:
     '任意の MFA: ユーザー自身のアカウントセキュリティのために MFA を有効にするかどうかを選択できるようにします',
   require_mfa_adaptive:
@@ -57,6 +56,9 @@ const mfa = {
     '組織が MFA を有効にした後のユーザーの MFA 設定プロンプト',
   prompt_at_sign_in_non_skippable:
     '次回サインイン時にユーザーに MFA の設定を依頼します（スキップ不可）',
+  additional_factor_suggestion: '別の MFA 要因の追加を提案する',
+  additional_factor_suggestion_description:
+    'ユーザーの MFA 要因がサインインに使うメールアドレス、電話番号、またはパスキーのみの場合、サインアップまたはサインイン時に別の要因の追加を提案します。ユーザーはスキップできます。',
   email_primary_method_tip:
     'メール認証コードは既にあなたの主要なサインイン方法です。セキュリティを維持するため、それを MFA に再利用することはできません。',
   phone_primary_method_tip:

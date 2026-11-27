@@ -106,10 +106,9 @@ const sign_in_exp = {
       '请输入有效的源表达式。请使用 https:// URL；connect-src 也支持 wss://。不支持 CSP 关键字和分号。',
     csp_source_duplicate_error: '此源表达式已在列表中。',
     coop_tip: '将你的自定义登录 UI 与跨源窗口隔离。仅在提供自定义 UI 资源时生效。',
-    coop_unsafe_none: '未设置（默认）',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups（推荐）',
+    coop_unsafe_none: '未设置（无标头）',
     coop_warning:
-      '在跨源弹出窗口中打开登录页并依赖 window.opener 的应用将无法正常工作。same-origin 还会切断自定义 UI 自身打开的弹出窗口，例如社交登录窗口。',
+      '在弹出窗口中打开登录页并依赖 window.opener 的应用将无法正常工作。自定义 UI 打开的弹出窗口在返回自定义 UI 时（例如社交登录回调）也会失去 window.opener；使用 same-origin 时，弹出窗口一打开就会失去它。',
   },
   account_center: {
     recent_authentication: {
@@ -187,7 +186,6 @@ const sign_in_exp = {
       social: '社交身份',
       password: '密码',
       mfa: '多因素认证',
-      mfa_description: '允许用户在账户中心管理其多因素认证方式。',
       passkey: 'Passkey',
       username: '用户名',
       name: '姓名',
@@ -234,10 +232,10 @@ const sign_in_exp = {
         '将用户路由到账户中心，以管理电子邮件、手机号、用户名、密码、MFA 和关联账号等安全设置。',
       flows_title: '集成开箱即用的安全设置流程',
       flows_description:
-        '将你的域名与路由组合以形成账户设置 URL（例如 https://auth.foo.com/account/email）。可选择添加 `redirect=` 以在成功更新后将用户返回到你的应用，添加 `show_success=true` 以保持成功页面可见，添加 `ui_locales=` 以覆盖默认语言，或添加 `identifier=` 以在邮箱、手机号或用户名路由中预填新的值。',
+        '将你的域名与路由组合以形成账户设置 URL（例如 https://auth.foo.com/account/email）。可选择添加 `redirect=` 以在成功更新后将用户返回到你的应用，添加 `show_success=true` 以保持成功页面可见，添加 `ui_locales=` 以覆盖默认语言，添加 `login_hint=` 以在登录页面预填标识符，或添加 `identifier=` 以在邮箱、手机号或用户名路由中预填新的值。',
       single_task_flows_title: '集成开箱即用的单一任务流程',
       single_task_flows_description:
-        '直接将用户路由到特定流程（例如，邮箱绑定）。可选择添加 `redirect=` 以在成功更新后将用户返回到你的应用，添加 `show_success=true` 以保持成功页面可见，添加 `ui_locales=` 以覆盖默认语言，或添加 `identifier=` 以在邮箱、手机号或用户名路由中预填新的值。',
+        '直接将用户路由到特定流程（例如，邮箱绑定）。可选择添加 `redirect=` 以在成功更新后将用户返回到你的应用，添加 `show_success=true` 以保持成功页面可见，添加 `ui_locales=` 以覆盖默认语言，添加 `login_hint=` 以在登录页面预填标识符，或添加 `identifier=` 以在邮箱、手机号或用户名路由中预填新的值。',
       tooltips: {
         email: '更新你的主要电子邮件地址',
         phone: '更新你的主要手机号码',

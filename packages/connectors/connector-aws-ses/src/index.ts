@@ -53,7 +53,10 @@ const sendMessage =
 
     const client: SESv2Client = makeClient(accessKeyId, accessKeySecret, region);
     const emailContent = makeEmailContent(template, localizedPayload);
-    const command: SendEmailCommand = makeCommand(config, emailContent, to);
+    const command: SendEmailCommand = makeCommand(config, emailContent, to, {
+      template,
+      payload: localizedPayload,
+    });
 
     try {
       const response: SendEmailCommandOutput = await client.send(command);

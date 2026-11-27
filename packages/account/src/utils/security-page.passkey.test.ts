@@ -2,6 +2,7 @@ import {
   AccountCenterControlValue,
   MfaFactor,
   MfaPolicy,
+  MfaVerificationCodeEnrollment,
   type UserMfaVerificationResponse,
 } from '@logto/schemas';
 
@@ -18,7 +19,7 @@ import {
 describe('security-page utils with passkey sign-in enabled', () => {
   const experienceSettings = {
     socialConnectors: [],
-    mfa: { factors: [], policy: MfaPolicy.UserControlled },
+    mfa: { factors: [], policy: MfaPolicy.PromptAtSignInAndSignUp },
     passkeySignIn: { enabled: true },
   };
 
@@ -38,7 +39,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       hasVisibleMfaSection(AccountCenterControlValue.Edit, {
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.PromptAtSignInAndSignUp },
       })
     ).toBe(false);
 
@@ -46,7 +47,10 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       hasVisibleMfaSection(AccountCenterControlValue.Edit, {
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.TOTP, MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: {
+          factors: [MfaFactor.TOTP, MfaFactor.WebAuthn],
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
+        },
       })
     ).toBe(true);
 
@@ -54,7 +58,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       hasVisibleMfaSection(AccountCenterControlValue.Edit, {
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.PromptAtSignInAndSignUp },
         passkeySignIn: { enabled: false },
       })
     ).toBe(true);
@@ -66,14 +70,17 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       hasEnabledSecondFactor({
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.PromptAtSignInAndSignUp },
       })
     ).toBe(false);
 
     expect(
       hasEnabledSecondFactor({
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.TOTP, MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: {
+          factors: [MfaFactor.TOTP, MfaFactor.WebAuthn],
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
+        },
       })
     ).toBe(true);
 
@@ -81,7 +88,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       hasEnabledSecondFactor({
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.PromptAtSignInAndSignUp },
         passkeySignIn: { enabled: false },
       })
     ).toBe(true);
@@ -96,7 +103,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       isWebAuthnConfigurable({
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.WebAuthn], policy: MfaPolicy.PromptAtSignInAndSignUp },
         passkeySignIn: { enabled: false },
       })
     ).toBe(true);
@@ -105,7 +112,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
     expect(
       isWebAuthnConfigurable({
         ...experienceSettings,
-        mfa: { factors: [MfaFactor.TOTP], policy: MfaPolicy.UserControlled },
+        mfa: { factors: [MfaFactor.TOTP], policy: MfaPolicy.PromptAtSignInAndSignUp },
         passkeySignIn: { enabled: false },
       })
     ).toBe(false);
@@ -143,7 +150,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
       ...experienceSettings,
       mfa: {
         factors: [MfaFactor.TOTP, MfaFactor.WebAuthn],
-        policy: MfaPolicy.UserControlled,
+        policy: MfaPolicy.PromptAtSignInAndSignUp,
       },
     };
     const webAuthnOnly = [
@@ -169,7 +176,7 @@ describe('security-page utils with passkey sign-in enabled', () => {
 describe('hasConfiguredSecondFactor', () => {
   const getSettings = (factors: MfaFactor[]) => ({
     socialConnectors: [],
-    mfa: { factors, policy: MfaPolicy.UserControlled },
+    mfa: { factors, policy: MfaPolicy.PromptAtSignInAndSignUp },
     passkeySignIn: { enabled: false },
   });
 
@@ -222,6 +229,47 @@ describe('hasConfiguredSecondFactor', () => {
         hasPrimaryPhone: true,
       })
     ).toBe(true);
+  });
+
+  it('counts email and phone factors only with a stored record in explicit enrollment', () => {
+    const explicitSettings = (factors: MfaFactor[]) => ({
+      ...getSettings(factors),
+      mfa: {
+        factors,
+        policy: MfaPolicy.PromptAtSignInAndSignUp,
+        verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+      },
+    });
+    const emailRecord = {
+      id: 'email',
+      createdAt: '2026-05-13T00:00:00.000Z',
+      type: MfaFactor.EmailVerificationCode,
+    } satisfies UserMfaVerificationResponse[number];
+
+    expect(
+      hasConfiguredSecondFactor([], explicitSettings([MfaFactor.EmailVerificationCode]), {
+        primaryEmail: 'alex@example.com',
+      })
+    ).toBe(false);
+    expect(
+      hasConfiguredSecondFactor(
+        [emailRecord],
+        explicitSettings([MfaFactor.EmailVerificationCode]),
+        {
+          primaryEmail: 'alex@example.com',
+        }
+      )
+    ).toBe(true);
+    // A record is ignored while the user has no primary email.
+    expect(
+      hasConfiguredSecondFactor(
+        [emailRecord],
+        explicitSettings([MfaFactor.EmailVerificationCode]),
+        {
+          primaryEmail: null,
+        }
+      )
+    ).toBe(false);
   });
 
   it('counts backup codes only while unused codes remain', () => {

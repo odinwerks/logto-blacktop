@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'Bu kaynak ifadesi zaten listede.',
     coop_tip:
       'Özel oturum açma UI’nizi farklı kaynaklı pencerelerden yalıtın. Yalnızca özel UI varlıkları sunulduğunda uygulanır.',
-    coop_unsafe_none: 'Ayarlanmadı (varsayılan)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (önerilen)',
+    coop_unsafe_none: 'Ayarlanmadı (başlık yok)',
     coop_warning:
-      'Oturum açma sayfasını farklı kaynaklı bir açılır pencerede açan ve window.opener kullanan uygulamalar çalışmayı durdurur. same-origin, sosyal oturum açma pencereleri gibi özel UI’nizin kendi açtığı açılır pencerelerin bağlantısını da keser.',
+      'Oturum açma sayfasını bir açılır pencerede açan ve window.opener kullanan uygulamalar çalışmayı durdurur. Özel UI’nizin açtığı açılır pencereler de özel UI’nize geri döndüklerinde (örneğin sosyal oturum açma geri çağrısında) window.opener bağlantısını kaybeder. same-origin ile bu bağlantıyı açıldıkları anda kaybederler.',
   },
   account_center: {
     recent_authentication: {
@@ -194,7 +193,6 @@ const sign_in_exp = {
       social: 'Sosyal kimlikler',
       password: 'Parola',
       mfa: 'Çok faktörlü kimlik doğrulama',
-      mfa_description: 'Kullanıcıların MFA yöntemlerini hesap merkezinden yönetmesine izin verin.',
       passkey: 'Passkey',
       username: 'Kullanıcı adı',
       name: 'Ad',
@@ -246,9 +244,9 @@ const sign_in_exp = {
       flows_title: 'Hazır güvenlik ayarı akışlarını entegre et',
       single_task_flows_title: 'Hazır tek görev akışını entegre et',
       flows_description:
-        "Hesap ayar URL'nizi oluşturmak için alan adınızı rota ile birleştirin (örneğin, https://auth.foo.com/account/email). İsteğe bağlı olarak `redirect=` ile başarılı bir güncellemeden sonra kullanıcıları uygulamanıza geri döndürebilir, `show_success=true` ile başarı sayfasını görünür tutabilir, `ui_locales=` ile varsayılan dili geçersiz kılabilir veya `identifier=` ile e-posta, telefon veya kullanıcı adı rotasında yeni değeri önceden doldurabilirsiniz.",
+        "Hesap ayar URL'nizi oluşturmak için alan adınızı rota ile birleştirin (örneğin, https://auth.foo.com/account/email). İsteğe bağlı olarak `redirect=` ile başarılı bir güncellemeden sonra kullanıcıları uygulamanıza geri döndürebilir, `show_success=true` ile başarı sayfasını görünür tutabilir, `ui_locales=` ile varsayılan dili geçersiz kılabilir `login_hint=` ile giriş sayfasındaki tanımlayıcıyı önceden doldurabilir veya `identifier=` ile e-posta, telefon veya kullanıcı adı rotasında yeni değeri önceden doldurabilirsiniz.",
       single_task_flows_description:
-        'Kullanıcıları doğrudan belirli bir akışa yönlendirin (örneğin, e-posta bağlama). İsteğe bağlı olarak `redirect=` ile başarılı bir güncellemeden sonra kullanıcıları uygulamanıza geri döndürebilir, `show_success=true` ile başarı sayfasını görünür tutabilir, `ui_locales=` ile varsayılan dili geçersiz kılabilir veya `identifier=` ile e-posta, telefon veya kullanıcı adı rotasında yeni değeri önceden doldurabilirsiniz.',
+        'Kullanıcıları doğrudan belirli bir akışa yönlendirin (örneğin, e-posta bağlama). İsteğe bağlı olarak `redirect=` ile başarılı bir güncellemeden sonra kullanıcıları uygulamanıza geri döndürebilir, `show_success=true` ile başarı sayfasını görünür tutabilir, `ui_locales=` ile varsayılan dili geçersiz kılabilir `login_hint=` ile giriş sayfasındaki tanımlayıcıyı önceden doldurabilir veya `identifier=` ile e-posta, telefon veya kullanıcı adı rotasında yeni değeri önceden doldurabilirsiniz.',
       tooltips: {
         email: 'Birincil e-posta adresinizi güncelleyin',
         phone: 'Birincil telefon numaranızı güncelleyin',

@@ -86,6 +86,8 @@ const mfaErrorDataShape = {
   isStepUp: s.optional(s.boolean()),
   skippable: s.optional(s.boolean()),
   maskedIdentifiers: s.optional(s.record(s.enums(mfaFactorEnumValues), s.string())),
+  // Factors already bound by the user when suggesting an additional MFA factor.
+  boundFactors: s.optional(mfaFactorsGuard),
   // Whether this MFA flow is an optional suggestion (e.g., add another factor after sign-up)
   suggestion: s.optional(s.boolean()),
   // Whether the current WebAuthn factor is used as a sign-in passkey.
@@ -111,7 +113,6 @@ export const parseGuard = <T, S>(value: unknown, struct: s.Struct<T, S>) =>
   s.validate(value, struct, { coerce: true, mask: true })[1];
 
 export type MfaFlowState = s.Infer<typeof mfaFlowStateGuard>;
-export type TrustedDeviceOptInErrorData = s.Infer<typeof trustedDeviceOptInErrorDataGuard>;
 
 export const mfaBindingVerificationCodeStateGuard = s.type({
   flow: s.literal(UserMfaFlow.MfaBinding),
@@ -209,8 +210,6 @@ export const continueFlowStateGuard = s.object({
   // Navigation hint only; Core's authentication context determines the actual mode.
   isStepUp: s.optional(s.boolean()),
 });
-
-export type InteractionFlowState = s.Infer<typeof continueFlowStateGuard>;
 
 export const extraProfileFieldNamesGuard = s.union([
   s.literal('name'),

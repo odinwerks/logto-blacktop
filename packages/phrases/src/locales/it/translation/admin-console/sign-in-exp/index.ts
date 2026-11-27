@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'Questa espressione di origine è già presente nell’elenco.',
     coop_tip:
       'Isola la tua interfaccia di accesso personalizzata dalle finestre di altre origini. Applicato solo quando vengono serviti gli asset della UI personalizzata.',
-    coop_unsafe_none: 'Non impostato (predefinito)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (consigliato)',
+    coop_unsafe_none: 'Non impostato (nessun header)',
     coop_warning:
-      'Le app che aprono la pagina di accesso in un popup di un’altra origine e usano window.opener smetteranno di funzionare. same-origin interrompe anche i popup aperti dalla tua UI personalizzata, come le finestre di accesso social.',
+      'Le app che aprono la pagina di accesso in un popup e usano window.opener smetteranno di funzionare. Anche i popup aperti dalla tua UI personalizzata perdono window.opener quando tornano alla tua UI personalizzata, ad esempio su un callback di accesso social. Con same-origin, lo perdono non appena si aprono.',
   },
   account_center: {
     recent_authentication: {
@@ -194,7 +193,6 @@ const sign_in_exp = {
       social: 'Identità social',
       password: 'Password',
       mfa: 'Autenticazione multifattore',
-      mfa_description: 'Consenti agli utenti di gestire i loro metodi MFA dal centro account.',
       passkey: 'Passkey',
       username: 'Nome utente',
       name: 'Nome',
@@ -247,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'Integra i flussi di impostazione di sicurezza predefiniti',
       single_task_flows_title: 'Integra i flussi di aggiornamento profilo singolo predefiniti',
       flows_description:
-        "Combina il tuo dominio con il percorso per formare il tuo URL di impostazione dell'account (ad es., https://auth.foo.com/account/email). Opzionalmente aggiungi `redirect=` per riportare gli utenti alla tua app dopo un aggiornamento riuscito, `show_success=true` per mantenere visibile la pagina di successo, `ui_locales=` per sovrascrivere la lingua predefinita, o `identifier=` per precompilare il nuovo valore sul percorso email, telefono o nome utente.",
+        "Combina il tuo dominio con il percorso per formare il tuo URL di impostazione dell'account (ad es., https://auth.foo.com/account/email). Opzionalmente aggiungi `redirect=` per riportare gli utenti alla tua app dopo un aggiornamento riuscito, `show_success=true` per mantenere visibile la pagina di successo, `ui_locales=` per sovrascrivere la lingua predefinita, `login_hint=` per precompilare l'identificativo nella pagina di accesso, o `identifier=` per precompilare il nuovo valore sul percorso email, telefono o nome utente.",
       single_task_flows_description:
-        'Combina il tuo dominio con il percorso per formare il tuo URL di aggiornamento del profilo (ad es., https://auth.foo.com/account/profile). Opzionalmente aggiungi `redirect=` per riportare gli utenti alla tua app dopo un aggiornamento riuscito, o `ui_locales=` per sovrascrivere la lingua predefinita.',
+        "Indirizza gli utenti direttamente a un flusso specifico (ad es., collegamento email). Opzionalmente aggiungi `redirect=` per riportare gli utenti alla tua app dopo un aggiornamento riuscito, `show_success=true` per mantenere visibile la pagina di successo, `ui_locales=` per sovrascrivere la lingua predefinita, `login_hint=` per precompilare l'identificativo nella pagina di accesso, o `identifier=` per precompilare il nuovo valore sul percorso email, telefono o nome utente.",
       tooltips: {
         email: 'Aggiorna il tuo indirizzo email principale',
         phone: 'Aggiorna il tuo numero di telefono principale',

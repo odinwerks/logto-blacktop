@@ -108,10 +108,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: '이 소스 표현식은 이미 목록에 있습니다.',
     coop_tip:
       '커스텀 로그인 UI를 교차 출처 창으로부터 격리하세요. 커스텀 UI 자산이 제공될 때만 적용됩니다.',
-    coop_unsafe_none: '설정 안 함 (기본값)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (권장)',
+    coop_unsafe_none: '설정 안 함 (헤더 없음)',
     coop_warning:
-      '로그인 페이지를 교차 출처 팝업으로 열고 window.opener에 의존하는 앱은 더 이상 작동하지 않습니다. same-origin은 소셜 로그인 창처럼 커스텀 UI가 직접 여는 팝업도 끊습니다.',
+      '로그인 페이지를 팝업으로 열고 window.opener에 의존하는 앱은 더 이상 작동하지 않습니다. 커스텀 UI가 연 팝업도 소셜 로그인 콜백처럼 커스텀 UI로 다시 돌아오면 window.opener를 잃습니다. same-origin에서는 팝업이 열리자마자 window.opener를 잃습니다.',
   },
   account_center: {
     recent_authentication: {
@@ -191,7 +190,6 @@ const sign_in_exp = {
       social: '소셜 식별자',
       password: '비밀번호',
       mfa: '다중 요소 인증',
-      mfa_description: '사용자가 계정 센터에서 MFA 방법을 관리하도록 허용합니다.',
       passkey: 'Passkey',
       username: '사용자 이름',
       name: '이름',
@@ -243,9 +241,9 @@ const sign_in_exp = {
       flows_title: '기본 제공 보안 설정 흐름 통합',
       single_task_flows_title: '즉시 제공되는 단일 작업 흐름 통합',
       flows_description:
-        '도메인과 경로를 결합하여 계정 설정 URL 을 형성하세요 (예: https://auth.foo.com/account/email). 선택적으로 `redirect=`를 추가하여 성공적인 업데이트 후 사용자를 앱으로 되돌리거나, `show_success=true`로 성공 페이지를 표시하거나, `ui_locales=`로 기본 언어를 재정의하거나, `identifier=`로 이메일, 전화번호 또는 사용자 이름 경로에서 새 값을 미리 채울 수 있습니다.',
+        '도메인과 경로를 결합하여 계정 설정 URL 을 형성하세요 (예: https://auth.foo.com/account/email). 선택적으로 `redirect=`를 추가하여 성공적인 업데이트 후 사용자를 앱으로 되돌리거나, `show_success=true`로 성공 페이지를 표시하거나, `ui_locales=`로 기본 언어를 재정의하거나, `login_hint=`로 로그인 페이지의 식별자를 미리 채우거나, `identifier=`로 이메일, 전화번호 또는 사용자 이름 경로에서 새 값을 미리 채울 수 있습니다.',
       single_task_flows_description:
-        '사용자를 특정 흐름(예: 이메일 연결)으로 바로 라우팅합니다. 선택적으로 성공적인 업데이트 후 사용자를 앱으로 되돌리기 위해 `redirect=`를, 성공 페이지를 계속 표시하기 위해 `show_success=true`를, 기본 언어를 재정의하기 위해 `ui_locales=`를, 또는 이메일, 전화번호 또는 사용자 이름 경로에서 새 값을 미리 채우기 위해 `identifier=`를 추가할 수 있습니다.',
+        '사용자를 특정 흐름(예: 이메일 연결)으로 바로 라우팅합니다. 선택적으로 성공적인 업데이트 후 사용자를 앱으로 되돌리기 위해 `redirect=`를, 성공 페이지를 계속 표시하기 위해 `show_success=true`를, 기본 언어를 재정의하기 위해 `ui_locales=`를, 로그인 페이지의 식별자를 미리 채우기 위해 `login_hint=`를, 또는 이메일, 전화번호 또는 사용자 이름 경로에서 새 값을 미리 채우기 위해 `identifier=`를 추가할 수 있습니다.',
       tooltips: {
         email: '주 이메일 주소 업데이트',
         phone: '주 전화번호 업데이트',

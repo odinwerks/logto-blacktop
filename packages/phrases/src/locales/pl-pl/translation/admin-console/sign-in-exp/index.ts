@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'To wyrażenie źródła jest już na liście.',
     coop_tip:
       'Odizoluj własny interfejs logowania od okien z innych źródeł. Stosowane tylko wtedy, gdy serwowane są niestandardowe zasoby UI.',
-    coop_unsafe_none: 'Nie ustawiono (domyślnie)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (zalecane)',
+    coop_unsafe_none: 'Nie ustawiono (bez nagłówka)',
     coop_warning:
-      'Aplikacje, które otwierają stronę logowania w wyskakującym oknie z innego źródła i korzystają z window.opener, przestaną działać. same-origin odcina też wyskakujące okna otwierane przez sam niestandardowy interfejs, np. okna logowania społecznościowego.',
+      'Aplikacje, które otwierają stronę logowania w wyskakującym oknie i korzystają z window.opener, przestaną działać. Wyskakujące okna otwierane przez niestandardowy interfejs również tracą window.opener, gdy wracają do niestandardowego interfejsu, np. przy wywołaniu zwrotnym logowania społecznościowego. Przy same-origin tracą window.opener od razu po otwarciu.',
   },
   account_center: {
     recent_authentication: {
@@ -194,7 +193,6 @@ const sign_in_exp = {
       social: 'Tożsamości społecznościowe',
       password: 'Hasło',
       mfa: 'Uwierzytelnianie wieloskładnikowe',
-      mfa_description: 'Pozwól użytkownikom zarządzać metodami MFA w centrum konta.',
       passkey: 'Passkey',
       username: 'Nazwa użytkownika',
       name: 'Imię i nazwisko',
@@ -247,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'Integruj gotowe przepływy ustawień bezpieczeństwa',
       single_task_flows_title: 'Zintegruj gotowy przepływ pojedynczego zadania',
       flows_description:
-        'Połącz swoją domenę ze ścieżką, aby utworzyć URL ustawień konta (np. https://auth.foo.com/account/email). Opcjonalnie dodaj `redirect=`, aby użytkownicy mogli wrócić do Twojej aplikacji po pomyślnej aktualizacji, `show_success=true`, aby strona sukcesu była widoczna, `ui_locales=`, aby nadpisać domyślny język, lub `identifier=`, aby wstępnie wypełnić nową wartość na ścieżce e-mail, telefonu lub nazwy użytkownika.',
+        'Połącz swoją domenę ze ścieżką, aby utworzyć URL ustawień konta (np. https://auth.foo.com/account/email). Opcjonalnie dodaj `redirect=`, aby użytkownicy mogli wrócić do Twojej aplikacji po pomyślnej aktualizacji, `show_success=true`, aby strona sukcesu była widoczna, `ui_locales=`, aby nadpisać domyślny język, `login_hint=`, aby wstępnie wypełnić identyfikator na stronie logowania, lub `identifier=`, aby wstępnie wypełnić nową wartość na ścieżce e-mail, telefonu lub nazwy użytkownika.',
       single_task_flows_description:
-        'Kieruj użytkowników bezpośrednio do określonego przepływu (np. łączenie emaila). Opcjonalnie dodaj `redirect=`, aby użytkownicy mogli wrócić do Twojej aplikacji po pomyślnej aktualizacji, `show_success=true`, aby strona sukcesu była widoczna, `ui_locales=`, aby nadpisać domyślny język, lub `identifier=`, aby wstępnie wypełnić nową wartość na ścieżce e-mail, telefonu lub nazwy użytkownika.',
+        'Kieruj użytkowników bezpośrednio do określonego przepływu (np. łączenie emaila). Opcjonalnie dodaj `redirect=`, aby użytkownicy mogli wrócić do Twojej aplikacji po pomyślnej aktualizacji, `show_success=true`, aby strona sukcesu była widoczna, `ui_locales=`, aby nadpisać domyślny język, `login_hint=`, aby wstępnie wypełnić identyfikator na stronie logowania, lub `identifier=`, aby wstępnie wypełnić nową wartość na ścieżce e-mail, telefonu lub nazwy użytkownika.',
       tooltips: {
         email: 'Zaktualizuj swój główny adres e-mail',
         phone: 'Zaktualizuj swój główny numer telefonu',

@@ -1,6 +1,11 @@
 /* eslint-disable max-lines -- Account MFA route scenarios are kept together. */
 import { UserScope } from '@logto/core-kit';
-import { AccountCenterControlValue, MfaFactor, type User } from '@logto/schemas';
+import {
+  AccountCenterControlValue,
+  MfaFactor,
+  MfaVerificationCodeEnrollment,
+  type User,
+} from '@logto/schemas';
 import { createMockUtils, pickDefault } from '@logto/shared/esm';
 
 import {
@@ -9,6 +14,8 @@ import {
   mockUserTotpMfaVerification,
   mockUserWebAuthnMfaVerification,
 } from '#src/__mocks__/index.js';
+import koaErrorHandler from '#src/middleware/koa-error-handler.js';
+import koaI18next from '#src/middleware/koa-i18next.js';
 import type Queries from '#src/tenants/Queries.js';
 import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
@@ -68,6 +75,7 @@ const expectUpdatedMfaEnabled = (enabled: boolean) => {
 describe('account mfa verification routes', () => {
   const tenantContext = new MockTenant(undefined, mockedQueries);
   const accountRequest = createRequester({
+    middlewares: [koaI18next(), koaErrorHandler()],
     authedRoutes: [
       (router) => {
         router.use(async (ctx, next) => {
@@ -236,6 +244,177 @@ describe('account mfa verification routes', () => {
         ])
       );
       expectUpdatedMfaEnabled(true);
+    });
+
+    it('rejects adding backup codes when user only has an email verification code MFA record', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [
+          {
+            id: 'email-mfa',
+            createdAt: '2024-01-01T00:00:00.000Z',
+            type: MfaFactor.EmailVerificationCode,
+          },
+        ],
+      });
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: { ...mockSignInExperience.mfa, factors: [MfaFactor.BackupCode] },
+      });
+
+      const codes = Array.from({ length: 10 }, (_, index) => index.toString(16).padStart(10, '0'));
+      const response = await accountRequest.post('/my-account/mfa-verifications').send({
+        type: MfaFactor.BackupCode,
+        codes,
+      });
+
+      expect(response.status).toBe(422);
+      expect(response.body).toMatchObject({ code: 'session.mfa.backup_code_can_not_be_alone' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/my-account/mfa-verifications email and phone verification codes', () => {
+    const mockCodeFactorsEnabled = () => {
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: {
+          ...mockSignInExperience.mfa,
+          factors: [MfaFactor.EmailVerificationCode, MfaFactor.PhoneVerificationCode],
+        },
+      });
+    };
+
+    it.each([MfaFactor.EmailVerificationCode, MfaFactor.PhoneVerificationCode])(
+      'enrolls %s for the primary identifier',
+      async (type) => {
+        findUserById.mockResolvedValueOnce({
+          ...mockUser,
+          mfaVerifications: [mockUserTotpMfaVerification],
+        });
+        mockCodeFactorsEnabled();
+
+        const response = await accountRequest.post('/my-account/mfa-verifications').send({ type });
+
+        expect(response.status).toBe(204);
+        expect(getLastUpdatePayload()?.mfaVerifications).toMatchObject([
+          mockUserTotpMfaVerification,
+          { type },
+        ]);
+        expectUpdatedMfaEnabled(true);
+      }
+    );
+
+    it('rejects enrolling a factor the user already has', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [
+          {
+            id: 'email-mfa',
+            createdAt: new Date().toISOString(),
+            type: MfaFactor.EmailVerificationCode,
+          },
+        ],
+      });
+      mockCodeFactorsEnabled();
+
+      const response = await accountRequest
+        .post('/my-account/mfa-verifications')
+        .send({ type: MfaFactor.EmailVerificationCode });
+
+      expect(response.status).toBe(422);
+      expect(response.body).toMatchObject({ code: 'user.email_mfa_already_in_use' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        MfaFactor.EmailVerificationCode,
+        { primaryEmail: null },
+        'user.email_mfa_requires_primary_email',
+      ],
+      [
+        MfaFactor.PhoneVerificationCode,
+        { primaryPhone: null },
+        'user.phone_mfa_requires_primary_phone',
+      ],
+    ] as const)(
+      'rejects enrolling %s without the primary identifier',
+      async (type, profile, code) => {
+        // The other identifier stays, so a check of the wrong one would pass.
+        findUserById.mockResolvedValueOnce({ ...mockUser, ...profile });
+        mockCodeFactorsEnabled();
+
+        const response = await accountRequest.post('/my-account/mfa-verifications').send({ type });
+
+        expect(response.status).toBe(422);
+        expect(response.body).toMatchObject({ code });
+        expect(updateUserById).not.toHaveBeenCalled();
+      }
+    );
+
+    it('rejects enrolling a factor the sign-in experience does not enable', async () => {
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: { ...mockSignInExperience.mfa, factors: [MfaFactor.PhoneVerificationCode] },
+      });
+
+      const response = await accountRequest
+        .post('/my-account/mfa-verifications')
+        .send({ type: MfaFactor.EmailVerificationCode });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'session.mfa.mfa_factor_not_enabled' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('enrolls in explicit enrollment mode', async () => {
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: {
+          ...mockSignInExperience.mfa,
+          factors: [MfaFactor.EmailVerificationCode],
+          verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+        },
+      });
+
+      const response = await accountRequest
+        .post('/my-account/mfa-verifications')
+        .send({ type: MfaFactor.EmailVerificationCode });
+
+      expect(response.status).toBe(204);
+      expect(getLastUpdatePayload()?.mfaVerifications).toMatchObject([
+        { type: MfaFactor.EmailVerificationCode },
+      ]);
+      expectUpdatedMfaEnabled(true);
+    });
+  });
+
+  describe('GET /api/my-account/mfa-verifications', () => {
+    it('should not expose the stored WebAuthn credential', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [
+          {
+            ...mockUserWebAuthnMfaVerification,
+            rpId: 'auth.example.com',
+            transports: ['internal'],
+            counter: 7,
+          },
+        ],
+      });
+
+      const response = await accountRequest.get('/my-account/mfa-verifications');
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([
+        {
+          id: mockUserWebAuthnMfaVerification.id,
+          type: MfaFactor.WebAuthn,
+          createdAt: mockUserWebAuthnMfaVerification.createdAt,
+          agent: 'agent',
+        },
+      ]);
     });
   });
 

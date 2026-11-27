@@ -8,7 +8,7 @@ export const Tenants = createModel(
   /* Sql */ `
   /* init_order = 0 */
   create table tenants (
-    id varchar(21) not null,
+    id varchar(64) not null,
     db_user varchar(128),
     db_user_password varchar(128),
     name varchar(128) not null default 'My Project',
@@ -19,6 +19,9 @@ export const Tenants = createModel(
     constraint tenants__db_user
       unique (db_user)
   );
+  /* The tenant lookup db_user = current_user compares under the "C" collation of the name type and only a "C" index serves it */
+  create index tenants__db_user_collate_c
+    on tenants ((db_user collate "C"));
   /* no_after_each */
 `,
   'public'

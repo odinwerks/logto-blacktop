@@ -2,13 +2,15 @@ import { type UsernamePolicy, validateUsernameAgainstPolicy } from '@logto/core-
 import {
   MfaFactor,
   Users,
+  mfaVerificationWebAuthn,
   userInfoSelectFields,
+  userMfaVerificationResponseGuard,
   userProfileResponseGuard,
   type UserProfileResponse,
   type UserSsoIdentity,
   type User,
-  type UserMfaVerificationResponse,
 } from '@logto/schemas';
+import { generateStandardId } from '@logto/shared';
 import { PhoneNumberParser } from '@logto/shared/universal';
 import { pick } from '@silverhand/essentials';
 import { type z } from 'zod';
@@ -35,9 +37,26 @@ export const adminUserProfileResponseGuard = userProfileResponseGuard.extend({
 
 type AdminUserProfileResponse = z.infer<typeof adminUserProfileResponseGuard>;
 
+export const adminUserMfaVerificationResponseGuard = userMfaVerificationResponseGuard.element
+  .extend(
+    mfaVerificationWebAuthn
+      .pick({ rpId: true, credentialId: true, publicKey: true, transports: true, counter: true })
+      .partial().shape
+  )
+  .array();
+
+type AdminUserMfaVerificationResponse = z.infer<typeof adminUserMfaVerificationResponseGuard>;
+
+/**
+ * @param options.includeWebAuthnCredentials - When `true`, WebAuthn entries also include the
+ * stored credential (`credentialId`, `publicKey`, `counter`, `transports`, `rpId`) for export. The
+ * Management API sets it when the caller requests `includeWebAuthnCredentials`; the Account API
+ * leaves it off.
+ */
 export const transpileUserMfaVerifications = (
-  mfaVerifications: User['mfaVerifications']
-): UserMfaVerificationResponse => {
+  mfaVerifications: User['mfaVerifications'],
+  { includeWebAuthnCredentials = false }: { includeWebAuthnCredentials?: boolean } = {}
+): AdminUserMfaVerificationResponse => {
   return mfaVerifications.map((verification) => {
     const { id, createdAt, type } = verification;
 
@@ -50,7 +69,16 @@ export const transpileUserMfaVerifications = (
     if (type === MfaFactor.WebAuthn) {
       const { agent, name, lastUsedAt } = verification;
 
-      return { id, createdAt, lastUsedAt, type, agent, name };
+      return {
+        id,
+        createdAt,
+        lastUsedAt,
+        type,
+        agent,
+        name,
+        ...(includeWebAuthnCredentials &&
+          pick(verification, 'rpId', 'credentialId', 'publicKey', 'transports', 'counter')),
+      };
     }
 
     return { id, createdAt, type };
@@ -149,4 +177,41 @@ export const assertCanDeleteSocialIdentity = (user: User, target: string, ssoIde
 
   const { [target]: _deletedIdentity, ...identities } = user.identities;
   assertUserHasRemainingIdentifier(user, { identities }, ssoIdentityCount);
+};
+
+const verificationCodeMfaRequirements = Object.freeze({
+  [MfaFactor.EmailVerificationCode]: {
+    identifier: 'primaryEmail',
+    missingIdentifierCode: 'user.email_mfa_requires_primary_email',
+    duplicateCode: 'user.email_mfa_already_in_use',
+  },
+  [MfaFactor.PhoneVerificationCode]: {
+    identifier: 'primaryPhone',
+    missingIdentifierCode: 'user.phone_mfa_requires_primary_phone',
+    duplicateCode: 'user.phone_mfa_already_in_use',
+  },
+} as const);
+
+/**
+ * Create an email or phone verification code MFA record for the user. The code is sent to the
+ * primary identifier, so the user must have one (a record without it would be ignored), and can
+ * enroll each factor once.
+ */
+export const createVerificationCodeMfaVerification = (
+  { primaryEmail, primaryPhone, mfaVerifications }: User,
+  type: MfaFactor.EmailVerificationCode | MfaFactor.PhoneVerificationCode
+) => {
+  const { identifier, missingIdentifierCode, duplicateCode } =
+    verificationCodeMfaRequirements[type];
+
+  assertThat(
+    { primaryEmail, primaryPhone }[identifier],
+    new RequestError({ code: missingIdentifierCode, status: 422 })
+  );
+  assertThat(
+    mfaVerifications.every((verification) => verification.type !== type),
+    new RequestError({ code: duplicateCode, status: 422 })
+  );
+
+  return { id: generateStandardId(), createdAt: new Date().toISOString(), type };
 };

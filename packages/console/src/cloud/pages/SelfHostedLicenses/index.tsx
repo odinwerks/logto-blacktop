@@ -2,10 +2,9 @@ import { useParams } from 'react-router-dom';
 
 import PageMeta from '@/components/PageMeta';
 import Topbar from '@/components/Topbar';
-import { selfHostedLicenseGuideLink } from '@/consts/external-links';
 import AppBoundary from '@/containers/AppBoundary';
-import CardTitle from '@/ds-components/CardTitle';
 import OverlayScrollbar from '@/ds-components/OverlayScrollbar';
+import useCurrentUser from '@/hooks/use-current-user';
 
 import Details from './Details';
 import List from './List';
@@ -13,6 +12,8 @@ import styles from './index.module.scss';
 
 function SelfHostedLicenses() {
   const { licenseId } = useParams();
+  const { user, error: userError } = useCurrentUser();
+  const purchaseUserId = userError ? undefined : user?.id;
 
   return (
     <AppBoundary>
@@ -24,14 +25,8 @@ function SelfHostedLicenses() {
             {licenseId ? (
               <Details key={licenseId} id={licenseId} />
             ) : (
-              <>
-                <CardTitle
-                  title="cloud.self_hosted_licenses.title"
-                  subtitle="cloud.self_hosted_licenses.description"
-                  learnMoreLink={{ href: selfHostedLicenseGuideLink }}
-                />
-                <List />
-              </>
+              // Keep purchase state and in-flight requests local to the current account.
+              <List key={purchaseUserId} userId={purchaseUserId} />
             )}
           </div>
         </OverlayScrollbar>

@@ -1,17 +1,8 @@
-import {
-  MfaFactor,
-  VerificationType,
-  userMfaDataGuard,
-  userMfaDataKey,
-  type Mfa,
-  type User,
-} from '@logto/schemas';
-import { type Optional } from '@silverhand/essentials';
+import { MfaFactor, VerificationType, type Mfa, type User } from '@logto/schemas';
 
-import { isNoSkipMfaPolicy } from '#src/libraries/sign-in-experience/mfa-policy.js';
+import { getAllUserEnabledMfaVerifications } from '#src/libraries/mfa.js';
 
 import { type InteractionProfile } from '../../types.js';
-import { getAllUserEnabledMfaVerifications } from '../helpers.js';
 import { type BackupCodeVerification } from '../verifications/backup-code-verification.js';
 import {
   type MfaEmailCodeVerification,
@@ -20,8 +11,6 @@ import {
 import { type VerificationRecord } from '../verifications/index.js';
 import { type TotpVerification } from '../verifications/totp-verification.js';
 import { type WebAuthnVerification } from '../verifications/web-authn-verification.js';
-
-import type { AdaptiveMfaResult } from './adaptive-mfa-validator/types.js';
 
 const mfaVerificationTypes = Object.freeze([
   VerificationType.TOTP,
@@ -62,8 +51,7 @@ export const isMfaVerificationRecord = (
 export class MfaValidator {
   constructor(
     private readonly mfaSettings: Mfa,
-    private readonly user: User,
-    private readonly adaptiveMfaResult?: Optional<AdaptiveMfaResult>
+    private readonly user: User
   ) {}
 
   /**
@@ -76,14 +64,6 @@ export class MfaValidator {
     return getAllUserEnabledMfaVerifications(this.mfaSettings, this.user);
   }
 
-  /**
-   * For front-end display usage only.
-   * Returns all the available MFA verifications for the user that can be used for verification.
-   *
-   * - Filter out backup codes if all the codes are used
-   * - Filter out duplicated verifications with the same type
-   * - Sort by last used time, the latest used factor is the first one, backup code is always the last one
-   */
   get availableUserMfaVerificationTypes() {
     return (
       this.userEnabledMfaVerifications
@@ -98,65 +78,32 @@ export class MfaValidator {
     );
   }
 
-  /**
-   * Whether MFA verification is required for the current sign-in interaction.
-   *
-   * Decision order:
-   * 1. If adaptive MFA is enabled (result defined):
-   *    - triggered + user has factors → required
-   *    - otherwise → not required
-   * 2. If adaptive MFA is disabled (result undefined), fall back to SIE policy:
-   *    - skipMfaOnSignIn + non-Mandatory policy → not required
-   *    - user has factors → required
-   *    - otherwise → not required
-   */
-  get isMfaRequired(): boolean {
-    const hasUserFactors = this.userEnabledMfaVerifications.length > 0;
-
-    if (this.adaptiveMfaResult !== undefined) {
-      // Verification guard only applies when the user already has MFA factors
-      // enabled in the current sign-in experience.
-      return this.adaptiveMfaResult.requiresMfa && hasUserFactors;
-    }
-
-    const mfaData = userMfaDataGuard.safeParse(this.user.logtoConfig[userMfaDataKey]);
-    const skipMfaOnSignIn = mfaData.success ? mfaData.data.skipMfaOnSignIn : undefined;
-    const isMfaEnabled = mfaData.success ? mfaData.data.enabled : undefined;
-
-    // If `isMfaEnabled` is undefined, it means the user exists before the `enabled` flag is introduced,
-    // we should still enforce MFA for them if they have MFA factors. Only skip the check if mfa is explicitly
-    // disabled, or skipped on sign-in.
-    if (
-      (isMfaEnabled === false || skipMfaOnSignIn) &&
-      !isNoSkipMfaPolicy(this.mfaSettings.policy)
-    ) {
-      return false;
-    }
-
-    return hasUserFactors;
-  }
-
   isMfaVerified(verificationRecords: VerificationRecord[]) {
     return this.getVerifiedMfaVerificationRecords(verificationRecords).length > 0;
   }
 
   hasEligibleTrustedDeviceVerification(
     verificationRecords: VerificationRecord[],
-    currentProfile?: InteractionProfile
+    currentProfile?: InteractionProfile,
+    stagedMfaFactors?: readonly MfaFactor[]
   ) {
-    return this.getVerifiedMfaVerificationRecords(verificationRecords, currentProfile).some(
-      ({ type }) => type !== VerificationType.BackupCode
-    );
+    return this.getVerifiedMfaVerificationRecords(
+      verificationRecords,
+      currentProfile,
+      stagedMfaFactors
+    ).some(({ type }) => type !== VerificationType.BackupCode);
   }
 
   private getVerifiedMfaVerificationRecords(
     verificationRecords: VerificationRecord[],
-    currentProfile?: InteractionProfile
+    currentProfile?: InteractionProfile,
+    stagedMfaFactors?: readonly MfaFactor[]
   ) {
     const userEnabledMfaVerifications = getAllUserEnabledMfaVerifications(
       this.mfaSettings,
       this.user,
-      currentProfile
+      currentProfile,
+      stagedMfaFactors
     );
 
     return verificationRecords.filter(

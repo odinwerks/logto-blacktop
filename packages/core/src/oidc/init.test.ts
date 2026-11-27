@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- provider init tests share one harness; splitting fragments the shared mock setup. */
 import assert from 'node:assert';
+import { generateKeyPairSync } from 'node:crypto';
 
 import {
   AuthenticationContextMode,
@@ -9,9 +10,11 @@ import {
   logtoCookieKey,
   type Scope,
 } from '@logto/schemas';
+import { NotFoundError } from '@silverhand/slonik';
 import { errors, type KoaContextWithOIDC } from 'oidc-provider';
+import request from 'supertest';
 
-import { mockResource, mockUser } from '#src/__mocks__/index.js';
+import { mockApplication, mockResource, mockUser } from '#src/__mocks__/index.js';
 import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import { JwtCustomizerLibrary } from '#src/libraries/jwt-customizer.js';
@@ -53,10 +56,10 @@ const getResourceServerInfo = async (ctx: KoaContextWithOIDC, indicator: string)
   );
 };
 
-const createProvider = (tenant: MockTenant) =>
+const createProvider = (tenant: MockTenant, envSet = tenant.envSet) =>
   initOidc(
     tenant.id,
-    tenant.envSet,
+    envSet,
     tenant.queries,
     tenant.libraries,
     tenant.logtoConfigs,
@@ -172,6 +175,14 @@ describe('oidc provider init', () => {
     const { clientDefaults } = getProviderConfiguration(provider);
 
     expect(clientDefaults.id_token_signed_response_alg).toBe('RS256');
+  });
+
+  it('should set a finite response body limit for every fetch purpose', () => {
+    const { fetchResponseBodyLimits } = getProviderConfiguration(createProvider(new MockTenant()));
+
+    expect(
+      Object.entries(fetchResponseBodyLimits).filter(([, limit]) => !Number.isFinite(limit))
+    ).toEqual([]);
   });
 
   it('should allow missing application access control client metadata', async () => {
@@ -635,10 +646,11 @@ describe('getResourceServerInfo for CIMD clients', () => {
 const runInteractionUrl = (
   provider: ReturnType<typeof createProvider>,
   promptClientId: string,
-  prompt?: Record<string, unknown>
+  prompt?: Record<string, unknown>,
+  params: Record<string, unknown> = {}
 ) => {
   const configuration = getProviderConfiguration(provider);
-  const ctx = createOidcContext({ provider });
+  const ctx = createOidcContext({ provider, params });
   const interaction = {
     params: { client_id: promptClientId },
     prompt: prompt ?? { name: 'consent', reasons: [], details: {} },
@@ -726,6 +738,31 @@ describe('experience cookie for login prompts', () => {
   });
 });
 
+describe('confirm_redirect_policy in the login prompt URL', () => {
+  const loginPrompt = { name: 'login', details: {} };
+
+  it.each([
+    { isThirdParty: false, expected: '/sign-in?app_id=foo&confirm_redirect_policy=password' },
+    // The consent screen that follows already holds the session open.
+    { isThirdParty: true, expected: '/sign-in?app_id=foo' },
+  ])(
+    'should forward it only for first-party apps (third-party: $isThirdParty)',
+    async ({ isThirdParty, expected }) => {
+      const provider = createProvider(
+        new MockTenant(undefined, {
+          applications: { findApplicationById: jest.fn().mockResolvedValue({ isThirdParty }) },
+        })
+      );
+
+      const { url } = runInteractionUrl(provider, 'foo', loginPrompt, {
+        confirm_redirect_policy: 'password',
+      });
+
+      await expect(url).resolves.toBe(expected);
+    }
+  );
+});
+
 describe('loadExistingGrant for CIMD clients', () => {
   const cimdClientId = 'https://client.example.com/client-metadata.json';
 
@@ -804,10 +841,65 @@ describe('loadExistingGrant for CIMD clients', () => {
   });
 });
 
+describe('RefreshToken TTL', () => {
+  const remainingTtl = 60;
+  const configuredTtl = 18 * 24 * 60 * 60;
+
+  const getRefreshTokenTtl = (
+    rotatedClientId: string,
+    applicationType: 'web' | 'native',
+    { isRotation = true } = {}
+  ) => {
+    const { id, queries, libraries, logtoConfigs, subscription } = new MockTenant();
+    const provider = initOidc(id, cimdEnvSet, queries, libraries, logtoConfigs, subscription);
+    const { RefreshToken: refreshTokenTtl } = getProviderConfiguration(provider).ttl;
+    assert(typeof refreshTokenTtl === 'function');
+    const ctx = createOidcContext({
+      provider,
+      entities: isRotation ? { RotatedRefreshToken: { remainingTTL: remainingTtl } } : {},
+    } as unknown as Partial<KoaContextWithOIDC['oidc']>);
+    const client = {
+      clientId: rotatedClientId,
+      applicationType,
+      clientAuthMethod: 'none',
+      metadata: () => ({ refreshTokenTtlInDays: 18 }),
+    } as unknown as Parameters<typeof refreshTokenTtl>[2];
+    const token = { isSenderConstrained: () => false } as unknown as Parameters<
+      typeof refreshTokenTtl
+    >[1];
+
+    return refreshTokenTtl(ctx, token, client);
+  };
+
+  it.each(['web', 'native'] as const)(
+    'should use the TTL in the client metadata on first issuance to a %s CIMD client',
+    (applicationType) => {
+      expect(
+        getRefreshTokenTtl('https://client.example.com/client-metadata.json', applicationType, {
+          isRotation: false,
+        })
+      ).toBe(configuredTtl);
+    }
+  );
+
+  it.each(['web', 'native'] as const)(
+    'should keep the remaining TTL when rotating a %s CIMD client refresh token',
+    (applicationType) => {
+      expect(
+        getRefreshTokenTtl('https://client.example.com/client-metadata.json', applicationType)
+      ).toBe(remainingTtl);
+    }
+  );
+
+  it('should still renew the configured TTL when rotating a native registered application refresh token', () => {
+    expect(getRefreshTokenTtl(clientId, 'native')).toBe(configuredTtl);
+  });
+});
+
 const findAccount = async (findUserById: () => Promise<typeof mockUser>) => {
   const provider = createProvider(new MockTenant(undefined, { users: { findUserById } }));
   const configuration = getProviderConfiguration(provider);
-  return configuration.findAccount(createOidcContext({ provider }), accountId);
+  return configuration.findAccount(createOidcContext({ provider, route: 'token' }), accountId);
 };
 
 describe('findAccount', () => {
@@ -820,7 +912,7 @@ describe('findAccount', () => {
   it('should reject when the user cannot be found', async () => {
     await expect(
       findAccount(async () => {
-        throw new Error('not found');
+        throw new NotFoundError();
       })
     ).rejects.toMatchError(new errors.InvalidGrant('user not found'));
   });
@@ -831,6 +923,83 @@ describe('findAccount', () => {
     ).rejects.toMatchError(new errors.InvalidGrant('user is suspended'));
   });
 });
+
+describe('authorization with a session for a deleted user', () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = privateKey.export({ format: 'jwk' });
+
+  class AuthorizationEnvSet extends EnvSet {
+    override get oidc(): EnvSet['oidc'] {
+      return { ...mockEnvSet.oidc, cookieKeys: ['test-cookie-key'], privateJwks: [jwk] };
+    }
+  }
+
+  it.each([
+    ['login', 'sign-in'],
+    [undefined, 'sign-in'],
+    ['none', 'login_required'],
+  ])('should return %s as %s without reusing the session', async (prompt, expected) => {
+    const clientRedirectUri = 'https://client.example.com/callback';
+    const tenant = new MockTenant(undefined, {
+      applications: {
+        findApplicationById: async () => ({
+          ...mockApplication,
+          id: clientId,
+          oidcClientMetadata: {
+            ...mockApplication.oidcClientMetadata,
+            redirectUris: [clientRedirectUri],
+          },
+        }),
+      },
+      users: {
+        findUserById: async () => {
+          throw new NotFoundError();
+        },
+      },
+    });
+    const provider = createProvider(
+      tenant,
+      new AuthorizationEnvSet(defaultTenantId, EnvSet.values.dbUrl)
+    );
+    const session = new provider.Session();
+    session.loginAccount({ accountId, acr: LogtoAcr.Mfa });
+    // Resolve the real session model even though its user was deleted.
+    jest.spyOn(provider.Session, 'find').mockResolvedValueOnce(session);
+
+    provider.use(async (ctx, next) => {
+      if (ctx.path === '/seed-session-cookie') {
+        ctx.cookies.set('_session', session.jti, { signed: true });
+        ctx.status = 204;
+        return;
+      }
+
+      return next();
+    });
+
+    const agent = request.agent(provider.callback());
+    await agent.get('/seed-session-cookie').expect(204);
+    const response = await agent.get('/auth').query({
+      client_id: clientId,
+      redirect_uri: clientRedirectUri,
+      response_type: 'code',
+      scope: 'openid',
+      code_challenge: 'a'.repeat(43),
+      code_challenge_method: 'S256',
+      acr_values: LogtoAcr.Mfa,
+      ...(prompt && { prompt }),
+    });
+
+    expect(response.status).toBe(303);
+    const { location } = response.headers;
+    assert(location);
+    if (expected === 'sign-in') {
+      expect(location).toMatch(/^\/sign-in(?:\?|$)/);
+    } else {
+      expect(new URL(location).searchParams.get('error')).toBe(expected);
+    }
+  });
+});
+
 describe('authentication context provider metadata', () => {
   it('should advertise the Logto ACR values and the acr / amr / auth_time claims', () => {
     const configuration = getProviderConfiguration(createProvider(new MockTenant()));

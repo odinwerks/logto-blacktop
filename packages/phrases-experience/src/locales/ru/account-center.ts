@@ -66,7 +66,6 @@ const account_center = {
     passkeys_count_other: '{{count}} passkeys',
     backup_codes_count_one: '{{count}} код остался',
     backup_codes_count_other: '{{count}} кодов осталось',
-    view: 'Просмотр',
     manage: 'Управление',
     turn_on_2_step_verification_description:
       'Добавьте дополнительный уровень безопасности. При входе вам будет предложен второй шаг верификации.',
@@ -101,6 +100,13 @@ const account_center = {
     email_removed: 'Адрес электронной почты успешно удалён.',
     phone_removed: 'Номер телефона успешно удалён.',
     username_removed: 'Имя пользователя успешно удалено.',
+    remove_email_verification_code_confirmation_title:
+      'Удалить код подтверждения по электронной почте',
+    remove_email_verification_code_confirmation_description:
+      'Вы больше не будете получать коды двухэтапной проверки на этот адрес электронной почты. Адрес электронной почты останется в вашем аккаунте.',
+    remove_phone_verification_code_confirmation_title: 'Удалить код подтверждения по телефону',
+    remove_phone_verification_code_confirmation_description:
+      'Вы больше не будете получать коды двухэтапной проверки на этот номер телефона. Номер телефона останется в вашем аккаунте.',
     trusted_devices: {
       title: 'Доверенные устройства MFA',
       current_device: 'Текущее устройство',

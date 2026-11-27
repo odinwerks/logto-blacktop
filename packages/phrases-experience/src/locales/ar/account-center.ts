@@ -65,7 +65,6 @@ const account_center = {
     passkeys_count_other: '{{count}} مفاتيح مرور',
     backup_codes_count_one: '{{count}} رمز متبقٍ',
     backup_codes_count_other: '{{count}} رموز متبقية',
-    view: 'عرض',
     manage: 'إدارة',
     turn_on_2_step_verification_description:
       'أضف طبقة أمان إضافية. ستتم مطالبتك بخطوة تحقق ثانية عند تسجيل الدخول.',
@@ -98,6 +97,12 @@ const account_center = {
     email_removed: 'تمت إزالة عنوان البريد الإلكتروني بنجاح.',
     phone_removed: 'تمت إزالة رقم الهاتف بنجاح.',
     username_removed: 'تمت إزالة اسم المستخدم بنجاح.',
+    remove_email_verification_code_confirmation_title: 'إزالة رمز التحقق عبر البريد الإلكتروني',
+    remove_email_verification_code_confirmation_description:
+      'لن تتلقى بعد الآن رموز التحقق بخطوتين على عنوان البريد الإلكتروني هذا. سيبقى عنوان البريد الإلكتروني في حسابك.',
+    remove_phone_verification_code_confirmation_title: 'إزالة رمز التحقق عبر الهاتف',
+    remove_phone_verification_code_confirmation_description:
+      'لن تتلقى بعد الآن رموز التحقق بخطوتين على رقم الهاتف هذا. سيبقى رقم الهاتف في حسابك.',
     trusted_devices: {
       title: 'الأجهزة الموثوقة للمصادقة متعددة العوامل',
       current_device: 'الجهاز الحالي',

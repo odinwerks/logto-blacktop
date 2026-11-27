@@ -64,7 +64,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Build and package
@@ -121,7 +121,7 @@ jobs:
           test-target: ${{ matrix.target }}
           db-alteration-target: ${{ github.head_ref }}
           db-alteration-repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
   # Automatically rerun the workflow since the integration tests are moody

@@ -40,9 +40,6 @@ const {
   isLoopbackOrigin,
   withoutLoopbackOrigins,
 } = await import('./koa-security-headers.js');
-const { setDevFeaturesEnabled, resetDevFeaturesEnabled } = await import(
-  '#src/test-utils/dev-features.js'
-);
 
 const koaNoop = noop as unknown as Koa.Next;
 const customScriptSource = 'https://scripts.example.com';
@@ -95,6 +92,15 @@ const getCspDirective = (ctx: Koa.Context, directiveName: string): string | unde
 const getCrossOriginOpenerPolicy = async (settings: CustomUiSettings) => {
   const run = koaExperienceSecurityHeaders('default', createQueries(settings));
   const ctx = createMockContext({ method: 'GET', url: '/sign-in' });
+
+  await run(ctx, koaNoop);
+
+  return ctx.res.getHeader('Cross-Origin-Opener-Policy');
+};
+
+const getAppCrossOriginOpenerPolicy = async (url: string) => {
+  const run = koaSecurityHeaders(['api', 'oidc'], 'default');
+  const ctx = createMockContext({ method: 'GET', url });
 
   await run(ctx, koaNoop);
 
@@ -395,11 +401,23 @@ describe('koaSecurityHeaders() middleware — experience CSP', () => {
   });
 });
 
-describe('koaExperienceSecurityHeaders() middleware — Cross-Origin-Opener-Policy', () => {
-  afterEach(() => {
-    resetDevFeaturesEnabled();
-  });
+describe('koaSecurityHeaders() middleware — Cross-Origin-Opener-Policy', () => {
+  it.each(['/console', '/console/applications', '/welcome'])(
+    'sends same-origin-allow-popups for the admin console (%s)',
+    async (url) => {
+      await expect(getAppCrossOriginOpenerPolicy(url)).resolves.toBe('same-origin-allow-popups');
+    }
+  );
 
+  it.each(['/sign-in', '/account', '/oidc/auth'])(
+    'sends no header outside the admin console (%s)',
+    async (url) => {
+      await expect(getAppCrossOriginOpenerPolicy(url)).resolves.toBeUndefined();
+    }
+  );
+});
+
+describe('koaExperienceSecurityHeaders() middleware — Cross-Origin-Opener-Policy', () => {
   it.each([CrossOriginOpenerPolicy.SameOriginAllowPopups, CrossOriginOpenerPolicy.SameOrigin])(
     'sends %s while Custom UI assets are served',
     async (crossOriginOpenerPolicy) => {
@@ -426,17 +444,6 @@ describe('koaExperienceSecurityHeaders() middleware — Cross-Origin-Opener-Poli
     await expect(
       getCrossOriginOpenerPolicy({
         ...settings,
-        crossOriginOpenerPolicy: CrossOriginOpenerPolicy.SameOrigin,
-      })
-    ).resolves.toBeUndefined();
-  });
-
-  it('sends no header when dev features are disabled', async () => {
-    setDevFeaturesEnabled(false);
-
-    await expect(
-      getCrossOriginOpenerPolicy({
-        customUiAssets,
         crossOriginOpenerPolicy: CrossOriginOpenerPolicy.SameOrigin,
       })
     ).resolves.toBeUndefined();

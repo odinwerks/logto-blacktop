@@ -1,4 +1,4 @@
-/* eslint-disable max-lines */
+/* eslint-disable max-lines -- Interaction lifecycle and verification scenarios share the test harness. */
 import { TemplateType } from '@logto/connector-kit';
 import { PasswordPolicyChecker } from '@logto/core-kit';
 import {
@@ -20,6 +20,8 @@ import {
   type JwtCustomizerUserContext,
   MfaFactor,
   MfaPolicy,
+  OrganizationRequiredMfaPolicy,
+  type OrganizationWithRoles,
   type SignInExperience,
   SignInIdentifier,
   SignInMode,
@@ -32,6 +34,7 @@ import { createMockUtils, pickDefault } from '@logto/shared/esm';
 import { conditional } from '@silverhand/essentials';
 
 import { mockSignInExperience } from '#src/__mocks__/sign-in-experience.js';
+import { wellConfiguredSsoConnector } from '#src/__mocks__/sso.js';
 import {
   mockUser,
   mockUserTotpMfaVerification,
@@ -39,6 +42,10 @@ import {
 } from '#src/__mocks__/user.js';
 import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
+import {
+  type ActionResultValidation,
+  resolveActionResultValidation,
+} from '#src/libraries/action.js';
 import { HookContextManager } from '#src/libraries/hook/context-manager.js';
 import { type InsertUserResult } from '#src/libraries/user.js';
 import { LogEntry } from '#src/middleware/koa-audit-log.js';
@@ -219,17 +226,22 @@ const createSignInInteraction = ({
   const runActionHandler = jest.fn(
     async (_input: { event: unknown; key: LogtoActionKey }): Promise<unknown> => undefined
   );
-  const runAction = jest.fn(
-    async <Event>(
-      input: { key: LogtoActionKey; auditContext: unknown } & (
-        | { event: Event }
-        | { getEvent: () => Promise<Event> }
-      )
-    ): Promise<unknown> => {
-      const event = 'getEvent' in input ? await input.getEvent() : input.event;
-      return runActionHandler({ key: input.key, event });
-    }
-  );
+  type RunActionInput<Event, Result> = {
+    key: LogtoActionKey;
+    auditContext: unknown;
+    validateResult: (result: unknown) => ActionResultValidation<Result>;
+  } & ({ event: Event } | { getEvent: () => Promise<Event> });
+  // Records calls; `jest.fn` would drop the generic signature `ActionLibrary.runAction` needs.
+  const runAction = jest.fn<void, [RunActionInput<unknown, unknown>]>();
+  const runActionWithValidation = async <Event, Result>(
+    input: RunActionInput<Event, Result>
+  ): Promise<Result> => {
+    runAction(input);
+    const event = 'getEvent' in input ? await input.getEvent() : input.event;
+    return resolveActionResultValidation(
+      input.validateResult(await runActionHandler({ key: input.key, event }))
+    );
+  };
   const getUserContext = jest.fn().mockResolvedValue(mockJwtCustomizerUserContext);
   const interactionDetailsMock = jest.fn();
   const provider = withPersistedResult
@@ -247,7 +259,7 @@ const createSignInInteraction = ({
     {
       users: userLibraries,
       ssoConnectors,
-      actions: { runAction },
+      actions: { runAction: runActionWithValidation },
       jwtCustomizers: { getUserContext },
     }
   );
@@ -398,7 +410,8 @@ describe('ExperienceInteraction class', () => {
 
       expect(userLibraries.provisionOrganizationsByEmailDomain).toHaveBeenCalledWith(
         'uid',
-        mockEmail
+        mockEmail,
+        []
       );
     });
   });
@@ -1064,7 +1077,7 @@ describe('ExperienceInteraction class', () => {
         signInExperiences: {
           findDefaultSignInExperience: jest.fn().mockResolvedValue({
             ...mockSignInExperience,
-            mfa: { policy: MfaPolicy.UserControlled, factors: mfaFactors },
+            mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: mfaFactors },
             ...signInExperienceOverrides,
           }),
         },
@@ -1786,7 +1799,7 @@ describe('ExperienceInteraction class', () => {
     const proveSubjectWithSocial = async (
       experienceInteraction: InstanceType<typeof ExperienceInteraction>,
       stepUpTenant: MockTenant,
-      resolvedUser?: User
+      resolvedUser?: User | RequestError
     ) => {
       const { libraries, queries } = stepUpTenant;
       const record = new SocialVerification(libraries, queries, {
@@ -1796,6 +1809,10 @@ describe('ExperienceInteraction class', () => {
         socialUserInfo: { id: 'github-user' },
       });
       jest.spyOn(record, 'identifyUser').mockImplementation(async () => {
+        if (resolvedUser instanceof RequestError) {
+          throw resolvedUser;
+        }
+
         if (!resolvedUser) {
           throw new RequestError({ code: 'user.identity_not_exist', status: 404 });
         }
@@ -1950,6 +1967,13 @@ describe('ExperienceInteraction class', () => {
     it.each([
       { name: 'another account', resolvedUser: { ...mockUser, id: 'someone-else' } },
       { name: 'no account', resolvedUser: undefined },
+      {
+        name: 'an email match with the provider linked',
+        resolvedUser: new RequestError({
+          code: 'user.social_provider_already_linked',
+          status: 422,
+        }),
+      },
     ])(
       'rejects a subject proof that resolves to $name with a recoverable mismatch',
       async ({ resolvedUser }) => {
@@ -2241,7 +2265,7 @@ describe('ExperienceInteraction class', () => {
           logtoConfig: { [userMfaDataKey]: { skipMfaOnSignIn: true } },
         },
         signInExperienceOverrides: {
-          mfa: { policy: MfaPolicy.UserControlled, factors: [MfaFactor.TOTP] },
+          mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [MfaFactor.TOTP] },
         },
         interactionResult: {
           authenticationContext: { requestedAcrValues: [LogtoAcr.Mfa] },
@@ -2707,7 +2731,7 @@ describe('ExperienceInteraction class', () => {
         user: mockUserWithMfaVerifications,
         signInExperienceOverrides: {
           mfa: {
-            policy: MfaPolicy.UserControlled,
+            policy: MfaPolicy.PromptAtSignInAndSignUp,
             factors: [MfaFactor.TOTP, MfaFactor.EmailVerificationCode],
           },
         },
@@ -2760,7 +2784,7 @@ describe('ExperienceInteraction class', () => {
       const { experienceInteraction } = createSignInInteraction({
         signInExperienceOverrides: {
           mfa: {
-            policy: MfaPolicy.UserControlled,
+            policy: MfaPolicy.PromptAtSignInAndSignUp,
             factors: [MfaFactor.TOTP, MfaFactor.EmailVerificationCode],
           },
         },
@@ -2795,7 +2819,7 @@ describe('ExperienceInteraction class', () => {
       const { experienceInteraction, provider } = createSignInInteraction({
         // A password but no configured MFA factor: `mfa` is out of reach even through enrollment.
         signInExperienceOverrides: {
-          mfa: { policy: MfaPolicy.UserControlled, factors: [] },
+          mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [] },
         },
         interactionResult: {
           authenticationContext: { requestedAcrValues: [LogtoAcr.Mfa, LogtoAcr.FirstFactor] },
@@ -2847,7 +2871,10 @@ describe('ExperienceInteraction class', () => {
           // password can complete the pair on this tenant.
           connectors: [{ type: ConnectorType.Email }],
           signInExperienceOverrides: {
-            mfa: { policy: MfaPolicy.UserControlled, factors: [MfaFactor.EmailVerificationCode] },
+            mfa: {
+              policy: MfaPolicy.PromptAtSignInAndSignUp,
+              factors: [MfaFactor.EmailVerificationCode],
+            },
           },
           interactionResult: {
             authenticationContext: { requestedAcrValues: [LogtoAcr.Mfa, LogtoAcr.FirstFactor] },
@@ -2920,7 +2947,7 @@ describe('ExperienceInteraction class', () => {
         connectors: [{ type: ConnectorType.Email }],
         signInExperienceOverrides: {
           mfa: {
-            policy: MfaPolicy.UserControlled,
+            policy: MfaPolicy.PromptAtSignInAndSignUp,
             factors: [MfaFactor.EmailVerificationCode, MfaFactor.PhoneVerificationCode],
           },
         },
@@ -3015,7 +3042,7 @@ describe('ExperienceInteraction class', () => {
           interactionEvent: InteractionEvent.Register,
           connectors: [{ type: ConnectorType.Email }],
           signInExperienceOverrides: {
-            mfa: { policy: MfaPolicy.UserControlled, factors },
+            mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors },
           },
           interactionResult: {
             authenticationContext: { requestedAcrValues: acrValues },
@@ -3084,7 +3111,7 @@ describe('ExperienceInteraction class', () => {
           user: socialUser,
           signInExperienceOverrides: {
             signUp: { identifiers: [], password: false, verify: false },
-            mfa: { policy: MfaPolicy.UserControlled, factors },
+            mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors },
           },
           interactionResult: {
             authenticationContext: { requestedAcrValues: acrValues },
@@ -3288,7 +3315,7 @@ describe('ExperienceInteraction class', () => {
       const { experienceInteraction } = createSignInInteraction({
         user: mockUserWithMfaVerifications,
         signInExperienceOverrides: {
-          mfa: { policy: MfaPolicy.UserControlled, factors: [MfaFactor.TOTP] },
+          mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [MfaFactor.TOTP] },
         },
         interactionResult: {
           authenticationContext: { requestedAcrValues: [LogtoAcr.Mfa] },
@@ -3371,7 +3398,7 @@ describe('ExperienceInteraction class', () => {
           passwordEncryptionMethod: null,
         },
         signInExperienceOverrides: {
-          mfa: { policy: MfaPolicy.UserControlled, factors: [MfaFactor.TOTP] },
+          mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [MfaFactor.TOTP] },
         },
         interactionResult: {
           authenticationContext: { requestedAcrValues: [LogtoAcr.Mfa] },
@@ -3522,7 +3549,86 @@ describe('ExperienceInteraction class', () => {
     });
   });
 
+  describe('enterprise SSO email outside the connector domains', () => {
+    it('neither links nor registers an account with the email', async () => {
+      jest.clearAllMocks();
+      const { experienceInteraction, signInTenant, signInUserQueries } = createSignInInteraction({
+        interactionResult: {
+          userId: undefined,
+          verificationRecords: [
+            {
+              id: 'sso-verification-id',
+              type: VerificationType.EnterpriseSso,
+              connectorId: wellConfiguredSsoConnector.id,
+              enterpriseSsoUserInfo: { id: 'sso-user-id', email: mockUser.primaryEmail },
+              issuer: 'issuer',
+            },
+          ],
+        },
+      });
+      jest
+        .spyOn(signInTenant.libraries.ssoConnectors, 'getSsoConnectorById')
+        .mockResolvedValue({ ...wellConfiguredSsoConnector, domains: ['other.com'] });
+
+      await expect(experienceInteraction.identifyUser('sso-verification-id')).rejects.toMatchError(
+        new RequestError({ code: 'user.sso_identity_not_exist', status: 404 })
+      );
+      expect(signInUserQueries.findUserByEmail).not.toHaveBeenCalled();
+
+      jest.mocked(signInUserQueries.hasUserWithEmail).mockResolvedValueOnce(true);
+      await experienceInteraction.setInteractionEvent(InteractionEvent.Register);
+
+      await expect(experienceInteraction.createUser('sso-verification-id')).rejects.toMatchError(
+        new RequestError({ code: 'user.email_already_in_use', status: 422 })
+      );
+      expect(signInUserQueries.hasUserWithEmail).toHaveBeenCalledWith(mockUser.primaryEmail);
+      expect(userLibraries.insertUser).not.toHaveBeenCalled();
+    });
+  });
+
   describe('guardMfaVerificationStatus', () => {
+    it.each([
+      { organizationRequiresMfa: true, skipMfaOnSignIn: false, required: false, expected: true },
+      { organizationRequiresMfa: true, skipMfaOnSignIn: true, required: false, expected: true },
+      { organizationRequiresMfa: false, skipMfaOnSignIn: false, required: false, expected: false },
+      { organizationRequiresMfa: false, skipMfaOnSignIn: true, required: true, expected: true },
+    ])(
+      'email MFA: organization=$organizationRequiresMfa, skip=$skipMfaOnSignIn, user requirement=$required',
+      async ({ organizationRequiresMfa, skipMfaOnSignIn, required, expected }) => {
+        const { experienceInteraction, signInTenant, signInUserQueries } = createSignInInteraction({
+          user: {
+            ...mockUserWithMfaVerifications,
+            primaryEmail: 'user@example.com',
+            mfaVerifications: [],
+            logtoConfig: { mfa: { enabled: false, skipMfaOnSignIn, required } },
+          },
+          signInExperienceOverrides: {
+            mfa: {
+              policy: MfaPolicy.NoPrompt,
+              factors: [MfaFactor.EmailVerificationCode],
+              organizationRequiredMfaPolicy: OrganizationRequiredMfaPolicy.Mandatory,
+            },
+          },
+        });
+        jest
+          .spyOn(signInTenant.queries.organizations.relations.users, 'getOrganizationsByUserId')
+          .mockResolvedValue([
+            { isMfaRequired: organizationRequiresMfa },
+          ] as OrganizationWithRoles[]);
+
+        // The existing email fulfills enrollment, but has not verified this sign-in.
+        await expect(experienceInteraction.mfa.assertMfaFulfilled()).resolves.toBeUndefined();
+        await (expected
+          ? expect(experienceInteraction.guardMfaVerificationStatus()).rejects.toMatchObject({
+              code: 'session.mfa.require_mfa_verification',
+              status: 403,
+              data: { availableFactors: [MfaFactor.EmailVerificationCode] },
+            })
+          : expect(experienceInteraction.guardMfaVerificationStatus()).resolves.toBeUndefined());
+        expect(signInUserQueries.updateUserById).not.toHaveBeenCalled();
+      }
+    );
+
     it('skips MFA verification check when sign-in passkey is already verified', async () => {
       const { libraries, queries } = tenant;
       const interactionDetails = {

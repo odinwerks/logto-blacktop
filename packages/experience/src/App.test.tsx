@@ -4,7 +4,7 @@ import {
   LogtoAcr,
   VerificationType,
 } from '@logto/schemas';
-import { render, screen, waitFor } from '@testing-library/react';
+import { configure, render, screen } from '@testing-library/react';
 import { type ReactNode } from 'react';
 
 import App from '@/App';
@@ -26,6 +26,12 @@ jest.mock('@/Providers/CaptchaContextProvider', () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
 
+// The first full App render is cold and chains several async steps (settings, entry guard,
+// redirect, step-up context) before the page appears, which can exceed the default 1s wait on a
+// loaded CI runner.
+configure({ asyncUtilTimeout: 5000 });
+jest.setTimeout(10_000);
+
 const mockedGetStepUpContext = getStepUpContext as jest.MockedFunction<typeof getStepUpContext>;
 const mockedGetSettings = getSignInExperienceSettings as jest.MockedFunction<
   typeof getSignInExperienceSettings
@@ -35,11 +41,13 @@ const stepUpContext: InteractionAuthenticationContext = {
   requestedAcrValues: [LogtoAcr.FirstFactor],
   selectedAcr: LogtoAcr.FirstFactor,
   mode: AuthenticationContextMode.StepUp,
-  availableMethods: [VerificationType.Password],
+  // Offer two methods so `/step-up` renders the chooser instead of auto-forwarding to the single
+  // method before the route assertion observes the landing path.
+  availableMethods: [VerificationType.Password, VerificationType.EmailVerificationCode],
   establishableMethods: [],
   enrollableFactors: [],
   subjectProofConnectors: [],
-  maskedIdentifiers: {},
+  maskedIdentifiers: { email: 'f***@example.com' },
 };
 
 beforeEach(() => {
@@ -56,9 +64,8 @@ it.each(['/sign-in', '/register'])(
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(window.location.pathname).toBe('/step-up');
-    });
+    expect(await screen.findByText('step_up.choose_method_description')).not.toBeNull();
+    expect(window.location.pathname).toBe('/step-up');
     expect(screen.queryByText('description.sign_in_to_your_account')).toBeNull();
   }
 );

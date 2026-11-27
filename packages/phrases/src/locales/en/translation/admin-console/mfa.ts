@@ -24,18 +24,16 @@ const mfa = {
   phone_verification_code: 'SMS verification code',
   phone_verification_code_description:
     'Link phone number to receive and verify SMS verification codes.',
+  verification_code_enrollment: 'Email/SMS 2-step verification',
+  verification_code_enrollment_implicit: 'Every user with a verified email or phone number',
+  verification_code_enrollment_explicit: 'Only users who set it up',
+  verification_code_enrollment_explicit_confirmation:
+    'Email and SMS verification codes will count as 2-step verification only for users who set them up. Users who have not set them up can no longer use them for 2-step verification, and users without another factor will be treated as having no MFA. Users who turned on 2-step verification with only an email or phone number will see a "Setup incomplete" notice in the Account center until they add a verification method. Are you sure you want to continue?',
+  verification_code_enrollment_implicit_confirmation:
+    'Every user with a verified email address or phone number will use it for 2-step verification, including users who have not set it up. Are you sure you want to continue?',
   policy: 'Policy',
   policy_description: 'Set the MFA policy for sign-in and sign-up flows.',
-  two_step_sign_in_policy: '2-step verification policy at sign-in',
-  user_controlled: 'Users can enable or disable MFA on their own',
-  user_controlled_tip:
-    'Users can skip the MFA set-up the first time at sign-in or sign-up, or enable/disable it in account settings.',
-  mandatory: 'Users are always required to use MFA at sign-in',
-  mandatory_tip:
-    'Users must set up MFA the first time at sign-in or sign-up, and use it for all future sign-ins.',
   require_mfa: 'Require MFA',
-  require_mfa_label:
-    'Enable this to make 2-step verification mandatory for accessing your applications. If disabled, users can decide whether to enable MFA for themselves.',
   require_mfa_optional:
     'Optional MFA: Let users choose to enable MFA for their own account security',
   require_mfa_adaptive:
@@ -55,6 +53,9 @@ const mfa = {
   set_up_organization_required_mfa_prompt:
     'MFA setup prompt for users after organization enables MFA',
   prompt_at_sign_in_non_skippable: 'Ask users to set up MFA on next sign-in (non-skippable)',
+  additional_factor_suggestion: 'Suggest adding another MFA factor',
+  additional_factor_suggestion_description:
+    "When a user's only MFA factor is the email, phone number, or passkey they sign in with, suggest adding another factor at sign-up or sign-in. Users can skip it.",
   email_primary_method_tip:
     "Email verification code is already your primary sign-in method. To maintain security, it can't be reused for MFA.",
   phone_primary_method_tip:

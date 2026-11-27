@@ -109,7 +109,7 @@ function LicenseDetails({ license }: Props) {
           hrefTargetBlank="noopener"
         >
           <DynamicT
-            forKey="tenants.license.grace_expired_description"
+            forKey="tenants.license.grace_expired_cloud_description"
             interpolation={{ graceEndsAt: formattedGraceEndsAt }}
           />
         </InlineNotification>

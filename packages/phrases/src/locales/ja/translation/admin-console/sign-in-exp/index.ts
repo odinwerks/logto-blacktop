@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'このソース式はすでに一覧に含まれています。',
     coop_tip:
       'カスタムサインイン UI をクロスオリジンのウィンドウから分離します。カスタム UI アセットが提供される場合にのみ適用されます。',
-    coop_unsafe_none: '未設定（デフォルト）',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups（推奨）',
+    coop_unsafe_none: '未設定（ヘッダーなし）',
     coop_warning:
-      'サインインページをクロスオリジンのポップアップで開き、window.opener に依存しているアプリは動作しなくなります。same-origin は、ソーシャルサインインのウィンドウなど、カスタム UI 自体が開くポップアップも切り離します。',
+      'サインインページをポップアップで開き、window.opener に依存しているアプリは動作しなくなります。カスタム UI が開いたポップアップも、ソーシャルサインインのコールバックなどでカスタム UI に戻ると window.opener を失います。same-origin では、ポップアップを開いた時点で失われます。',
   },
   account_center: {
     recent_authentication: {
@@ -194,7 +193,6 @@ const sign_in_exp = {
       social: 'ソーシャル ID',
       password: 'パスワード',
       mfa: '多要素認証',
-      mfa_description: 'ユーザーがアカウントセンターから MFA 方法を管理できるようにします。',
       passkey: 'Passkey',
       username: 'ユーザー名',
       name: '名前',
@@ -247,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'すぐに使えるセキュリティ設定フローを統合',
       single_task_flows_title: 'すぐに使える単一タスクフローを統合',
       flows_description:
-        'ドメインとルートを組み合わせてアカウント設定 URL を形成します（例: https://auth.foo.com/account/email）。オプションで `redirect=` を追加して更新成功後にユーザーをアプリに戻したり、`show_success=true` で成功ページを表示し続けたり、`ui_locales=` でデフォルト言語を上書きしたり、`identifier=` でメール・電話番号・ユーザー名のルートで新しい値を事前入力したりできます。',
+        'ドメインとルートを組み合わせてアカウント設定 URL を形成します（例: https://auth.foo.com/account/email）。オプションで `redirect=` を追加して更新成功後にユーザーをアプリに戻したり、`show_success=true` で成功ページを表示し続けたり、`ui_locales=` でデフォルト言語を上書きしたり、`login_hint=` でサインインページの識別子を事前入力したり、`identifier=` でメール・電話番号・ユーザー名のルートで新しい値を事前入力したりできます。',
       single_task_flows_description:
-        'ユーザーを特定のフロー（例: メール連携）に直接ルーティングします。オプションで、成功した更新後にユーザーをアプリに戻すための `redirect=`、成功ページを表示し続けるための `show_success=true`、デフォルト言語を上書きするための `ui_locales=`、またはメール・電話番号・ユーザー名のルートで新しい値を事前入力するための `identifier=` を追加できます。',
+        'ユーザーを特定のフロー（例: メール連携）に直接ルーティングします。オプションで、成功した更新後にユーザーをアプリに戻すための `redirect=`、成功ページを表示し続けるための `show_success=true`、デフォルト言語を上書きするための `ui_locales=`、サインインページで識別子を事前入力するための `login_hint=`、またはメール・電話番号・ユーザー名のルートで新しい値を事前入力するための `identifier=` を追加できます。',
       tooltips: {
         email: 'プライマリメールアドレスを更新',
         phone: 'プライマリ電話番号を更新',

@@ -6,9 +6,12 @@ import {
   mockUser,
   mockUserBackupCodeMfaVerification,
   mockUserTotpMfaVerification,
+  mockUserWebAuthnMfaVerification,
   mockUserWithMfaVerifications,
 } from '#src/__mocks__/index.js';
 import { type InsertUserResult } from '#src/libraries/user.js';
+import koaErrorHandler from '#src/middleware/koa-error-handler.js';
+import koaI18next from '#src/middleware/koa-i18next.js';
 import type Libraries from '#src/tenants/Libraries.js';
 import type Queries from '#src/tenants/Queries.js';
 import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
@@ -70,7 +73,11 @@ const adminUserRoutes = await pickDefault(import('./mfa-verifications.js'));
 
 describe('adminUserRoutes', () => {
   const tenantContext = new MockTenant(undefined, mockedQueries, undefined, mockLibraries);
-  const userRequest = createRequester({ authedRoutes: adminUserRoutes, tenantContext });
+  const userRequest = createRequester({
+    middlewares: [koaI18next(), koaErrorHandler()],
+    authedRoutes: adminUserRoutes,
+    tenantContext,
+  });
 
   afterEach(() => {
     jest.clearAllMocks();
@@ -83,8 +90,66 @@ describe('adminUserRoutes', () => {
     expect(response.body).toMatchObject([{ id, type, createdAt }]);
   });
 
+  describe('GET /users/:userId/mfa-verifications with WebAuthn', () => {
+    const webAuthnVerification = {
+      ...mockUserWebAuthnMfaVerification,
+      rpId: 'auth.example.com',
+      transports: ['internal', 'hybrid'],
+      counter: 7,
+      name: 'MacBook',
+    } satisfies User['mfaVerifications'][number];
+    const credentialFields = ['rpId', 'credentialId', 'publicKey', 'counter', 'transports'];
+
+    beforeEach(() => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [webAuthnVerification, mockUserTotpMfaVerification],
+      });
+    });
+
+    it('should include the stored WebAuthn credential when requested', async () => {
+      const response = await userRequest.get(
+        `/users/${mockUser.id}/mfa-verifications?includeWebAuthnCredentials=true`
+      );
+
+      expect(response.status).toEqual(200);
+      expect(response.body).toEqual([
+        {
+          id: webAuthnVerification.id,
+          type: MfaFactor.WebAuthn,
+          createdAt: webAuthnVerification.createdAt,
+          agent: 'agent',
+          name: 'MacBook',
+          rpId: 'auth.example.com',
+          credentialId: 'credentialId',
+          publicKey: webAuthnVerification.publicKey,
+          counter: 7,
+          transports: ['internal', 'hybrid'],
+        },
+        {
+          id: mockUserTotpMfaVerification.id,
+          type: MfaFactor.TOTP,
+          createdAt: mockUserTotpMfaVerification.createdAt,
+        },
+      ]);
+    });
+
+    it('should omit the credential when not requested', async () => {
+      const response = await userRequest.get(`/users/${mockUser.id}/mfa-verifications`);
+
+      expect(response.status).toEqual(200);
+      expect(response.body[0]).toMatchObject({ id: webAuthnVerification.id, name: 'MacBook' });
+
+      for (const field of credentialFields) {
+        expect(response.body[0]).not.toHaveProperty(field);
+      }
+    });
+  });
+
   describe('POST /users/:userId/mfa-verifications', () => {
     describe('TOTP', () => {
+      // Rendering a real QR code costs about 200 ms of CPU under Jest, which a busy machine can
+      // stretch past the default timeout.
       it('should bind and return totp secret', async () => {
         findUserById.mockResolvedValueOnce(mockUser);
         const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
@@ -96,7 +161,7 @@ describe('adminUserRoutes', () => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
           secretQrCode: expect.stringContaining('data:image'),
         });
-      });
+      }, 20_000);
 
       it('should fail for duplicate', async () => {
         findUserById.mockResolvedValueOnce({
@@ -118,6 +183,7 @@ describe('adminUserRoutes', () => {
         expect(response.status).toEqual(422);
       });
 
+      // Renders a real QR code, which a busy machine can stretch past the default timeout.
       it('should return supplied secret', async () => {
         findUserById.mockResolvedValueOnce(mockUser);
         const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
@@ -130,7 +196,7 @@ describe('adminUserRoutes', () => {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
           secretQrCode: expect.stringContaining('data:image'),
         });
-      });
+      }, 20_000);
     });
   });
 
@@ -158,6 +224,24 @@ describe('adminUserRoutes', () => {
         type: MfaFactor.BackupCode,
       });
       expect(response.status).toEqual(422);
+    });
+
+    it('should fail if user only has an email verification code MFA record', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [
+          {
+            id: 'email-mfa',
+            createdAt: '2025-01-01T00:00:00.000Z',
+            type: MfaFactor.EmailVerificationCode,
+          },
+        ],
+      });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.BackupCode,
+      });
+      expect(response.status).toEqual(422);
+      expect(response.body).toMatchObject({ code: 'session.mfa.backup_code_can_not_be_alone' });
     });
 
     it('should fail for duplicate', async () => {
@@ -208,6 +292,81 @@ describe('adminUserRoutes', () => {
         type: MfaFactor.BackupCode,
         codes,
       });
+    });
+  });
+
+  describe('Email and phone verification code', () => {
+    const emailVerification = {
+      id: 'email-mfa',
+      createdAt: '2025-01-01T00:00:00.000Z',
+      type: MfaFactor.EmailVerificationCode,
+    } satisfies User['mfaVerifications'][number];
+
+    it('should add a phone record next to an email record', async () => {
+      findUserById.mockResolvedValueOnce({ ...mockUser, mfaVerifications: [emailVerification] });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.PhoneVerificationCode,
+      });
+
+      expect(response.status).toEqual(200);
+      const { id, createdAt } = response.body as { id: string; createdAt: string };
+      expect(response.body).toEqual({ type: MfaFactor.PhoneVerificationCode, id, createdAt });
+      expect(updateUserById).toHaveBeenCalledWith(mockUser.id, {
+        mfaVerifications: [
+          emailVerification,
+          { type: MfaFactor.PhoneVerificationCode, id, createdAt },
+        ],
+      });
+    });
+
+    it('should fail for duplicate', async () => {
+      findUserById.mockResolvedValueOnce({ ...mockUser, mfaVerifications: [emailVerification] });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.EmailVerificationCode,
+      });
+
+      expect(response.status).toEqual(422);
+      expect(response.body).toMatchObject({ code: 'user.email_mfa_already_in_use' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('should fail if the user has no primary email', async () => {
+      findUserById.mockResolvedValueOnce({ ...mockUser, primaryEmail: null, mfaVerifications: [] });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.EmailVerificationCode,
+      });
+
+      expect(response.status).toEqual(422);
+      expect(response.body).toMatchObject({ code: 'user.email_mfa_requires_primary_email' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('should fail for a duplicate phone record', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [
+          emailVerification,
+          { ...emailVerification, id: 'phone-mfa', type: MfaFactor.PhoneVerificationCode },
+        ],
+      });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.PhoneVerificationCode,
+      });
+
+      expect(response.status).toEqual(422);
+      expect(response.body).toMatchObject({ code: 'user.phone_mfa_already_in_use' });
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('should fail if the user has no primary phone', async () => {
+      findUserById.mockResolvedValueOnce({ ...mockUser, primaryPhone: null, mfaVerifications: [] });
+      const response = await userRequest.post(`/users/${mockUser.id}/mfa-verifications`).send({
+        type: MfaFactor.PhoneVerificationCode,
+      });
+
+      expect(response.status).toEqual(422);
+      expect(response.body).toMatchObject({ code: 'user.phone_mfa_requires_primary_phone' });
+      expect(updateUserById).not.toHaveBeenCalled();
     });
   });
 

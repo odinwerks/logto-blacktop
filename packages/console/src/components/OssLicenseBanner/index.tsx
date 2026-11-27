@@ -42,7 +42,7 @@ function OssLicenseBanner() {
         href={licensePage}
       >
         {status === 'grace_expired'
-          ? t('tenants.license.grace_expired_description', { graceEndsAt })
+          ? t('tenants.license.grace_expired_cloud_description', { graceEndsAt })
           : license.refusalReason
             ? t('tenants.license.refresh_refused_description', {
                 reason: t(getLicenseRefusalReasonPhraseKey(license.refusalReason)),

@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'Dieser Quellausdruck ist bereits aufgeführt.',
     coop_tip:
       'Isolieren Sie Ihre benutzerdefinierte Anmeldeoberfläche von ursprungsübergreifenden Fenstern. Wird nur angewendet, wenn benutzerdefinierte UI-Assets bereitgestellt werden.',
-    coop_unsafe_none: 'Nicht festgelegt (Standard)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (empfohlen)',
+    coop_unsafe_none: 'Nicht festgelegt (kein Header)',
     coop_warning:
-      'Apps, die die Anmeldeseite in einem ursprungsübergreifenden Popup öffnen und window.opener verwenden, funktionieren nicht mehr. same-origin trennt außerdem Popups, die Ihre benutzerdefinierte Oberfläche selbst öffnet, etwa Fenster für die Social-Anmeldung.',
+      'Apps, die die Anmeldeseite in einem Popup öffnen und window.opener verwenden, funktionieren nicht mehr. Popups, die Ihre benutzerdefinierte UI öffnet, verlieren window.opener ebenfalls, sobald sie zu Ihrer benutzerdefinierten UI zurückkehren, etwa bei einem Callback der Social-Anmeldung. Mit same-origin verlieren sie es bereits beim Öffnen.',
   },
   account_center: {
     recent_authentication: {
@@ -194,7 +193,6 @@ const sign_in_exp = {
       social: 'Soziale Identitäten',
       password: 'Passwort',
       mfa: 'Multi-Faktor-Authentifizierung',
-      mfa_description: 'Erlauben Sie Nutzern, ihre MFA-Methoden im Kontozentrum zu verwalten.',
       passkey: 'Passkey',
       username: 'Benutzername',
       name: 'Name',
@@ -247,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'Vorgefertigte Sicherheits-Einstellungen integrieren',
       single_task_flows_title: 'Vorgefertigten Einzelaufgaben-Ablauf integrieren',
       flows_description:
-        'Kombinieren Sie Ihre Domain mit der Route, um Ihre Konto-Einstellungs-URL zu bilden (z. B. https://auth.foo.com/account/email). Optional können Sie `redirect=` hinzufügen, um Benutzer nach erfolgreicher Aktualisierung zurück zu Ihrer App zu leiten, `show_success=true`, um die Erfolgsseite sichtbar zu halten, `ui_locales=`, um die Standardsprache zu überschreiben, oder `identifier=`, um den neuen Wert auf der E-Mail-, Telefon- oder Benutzernamen-Route vorab auszufüllen.',
+        'Kombinieren Sie Ihre Domain mit der Route, um Ihre Konto-Einstellungs-URL zu bilden (z. B. https://auth.foo.com/account/email). Optional können Sie `redirect=` hinzufügen, um Benutzer nach erfolgreicher Aktualisierung zurück zu Ihrer App zu leiten, `show_success=true`, um die Erfolgsseite sichtbar zu halten, `ui_locales=`, um die Standardsprache zu überschreiben, `login_hint=`, um die Kennung auf der Anmeldeseite vorab auszufüllen, oder `identifier=`, um den neuen Wert auf der E-Mail-, Telefon- oder Benutzernamen-Route vorab auszufüllen.',
       single_task_flows_description:
-        'Leiten Sie Benutzer direkt in einen bestimmten Ablauf (z. B. E-Mail-Verknüpfung). Optional können Sie `redirect=` hinzufügen, um Benutzer nach erfolgreicher Aktualisierung zurück zu Ihrer App zu leiten, `show_success=true`, um die Erfolgsseite sichtbar zu halten, `ui_locales=`, um die Standardsprache zu überschreiben, oder `identifier=`, um den neuen Wert auf der E-Mail-, Telefon- oder Benutzernamen-Route vorab auszufüllen.',
+        'Leiten Sie Benutzer direkt in einen bestimmten Ablauf (z. B. E-Mail-Verknüpfung). Optional können Sie `redirect=` hinzufügen, um Benutzer nach erfolgreicher Aktualisierung zurück zu Ihrer App zu leiten, `show_success=true`, um die Erfolgsseite sichtbar zu halten, `ui_locales=`, um die Standardsprache zu überschreiben, `login_hint=`, um die Kennung auf der Anmeldeseite vorab auszufüllen, oder `identifier=`, um den neuen Wert auf der E-Mail-, Telefon- oder Benutzernamen-Route vorab auszufüllen.',
       tooltips: {
         email: 'Aktualisieren Sie Ihre primäre E-Mail-Adresse',
         phone: 'Aktualisieren Sie Ihre primäre Telefonnummer',

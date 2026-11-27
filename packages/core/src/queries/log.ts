@@ -5,16 +5,23 @@ import {
   type Log,
   type WebhookLogPrefix,
 } from '@logto/schemas';
-import { conditional, conditionalArray } from '@silverhand/essentials';
+import { conditional } from '@silverhand/essentials';
 import { sql } from '@silverhand/slonik';
 import type { CommonQueryMethods } from '@silverhand/slonik';
 import { subDays } from 'date-fns';
 
 import { buildFindEntityByIdWithPool } from '#src/database/find-entity-by-id.js';
 import { buildInsertIntoWithPool } from '#src/database/insert-into.js';
+import { sanitizeLogContextPayload } from '#src/utils/sensitive-data.js';
 import { conditionalSql, convertToIdentifiers } from '#src/utils/sql.js';
 
 const { table, fields } = convertToIdentifiers(Logs);
+
+// Rows written before the current masking rules may still hold secrets, so mask on read as well.
+const sanitizeLog = (log: Log): Log => ({
+  ...log,
+  payload: sanitizeLogContextPayload(log.payload),
+});
 
 type AllowedKeyPrefix = AuditLogPrefix | WebhookLogPrefix;
 
@@ -58,12 +65,12 @@ const buildLogConditionSql = (logCondition: LogCondition) =>
         keyPrefixFilter,
         (keyPrefixFilter) => sql`(${sql.join(keyPrefixFilter, sql` or `)})`
       ),
-      ...conditionalArray(
-        payload &&
-          Object.entries(payload).map(([key, value]) =>
-            value ? sql`${fields.payload}->>${key}=${value}` : sql``
-          )
+      conditionalSql(payload?.userId, (userId) => sql`${fields.payloadUserId}=${userId}`),
+      conditionalSql(
+        payload?.applicationId,
+        (applicationId) => sql`${fields.payloadApplicationId}=${applicationId}`
       ),
+      conditionalSql(payload?.hookId, (hookId) => sql`${fields.payloadHookId}=${hookId}`),
       conditionalSql(logKey, (logKey) => sql`${fields.key}=${logKey}`),
       // Use `!== undefined` (not `conditionalSql`) so a legitimate `start_time=0`
       // or `end_time=0` window still applies — `conditionalSql` treats `0` as
@@ -113,8 +120,8 @@ export const createLogQueries = (pool: CommonQueryMethods) => {
     return { count: numericCount, isCapped: numericCount > LOGS_COUNT_CAP };
   };
 
-  const findLogs = async (limit: number, offset: number, logCondition: LogCondition) =>
-    pool.any<Log>(sql`
+  const findLogs = async (limit: number, offset: number, logCondition: LogCondition) => {
+    const logs = await pool.any<Log>(sql`
       select ${sql.join(Object.values(fields), sql`,`)}
       from ${table}
       ${buildLogConditionSql(logCondition)}
@@ -123,7 +130,79 @@ export const createLogQueries = (pool: CommonQueryMethods) => {
       offset ${offset}
     `);
 
-  const findLogById = buildFindEntityByIdWithPool(pool)(Logs);
+    return logs.map((log) => sanitizeLog(log));
+  };
+
+  const findRawLogById = buildFindEntityByIdWithPool(pool)(Logs);
+  const findLogById = async (id: string) => sanitizeLog(await findRawLogById(id));
+
+  const deleteLogsInRange = async (condition: {
+    endTime: number;
+    startTime?: number;
+    limit: number;
+  }): Promise<{ deletedCount: number; deletedRange?: { oldest: number; newest: number } }> => {
+    const { endTime, startTime, limit } = condition;
+
+    // Reuse `buildLogConditionSql`, the same builder `GET /logs` uses, for the time bounds, so a
+    // window means exactly the same thing on both endpoints: an inclusive `start_time`, and an
+    // `end_time` made inclusive at millisecond granularity by the `+ interval '1 millisecond'`
+    // inside the builder. Hand-writing the bounds here would let the two endpoints drift apart by
+    // one millisecond.
+    //
+    // No key filter is passed on purpose: this deletes every log row in the window, including
+    // webhook delivery logs (`TriggerHook.*`), which share the table but are never returned by
+    // `GET /logs`. Filtering by key here would keep this statement off the index — `key` is not
+    // part of `logs__created_at_id`, so Postgres would have to scan a table-sized range to collect
+    // `limit` matching rows, and each batch of a purge loop would get more expensive than the last.
+    //
+    // Match on `ctid`, not `id`. `id in (select id ... limit n)` is planned as a semi-join whose
+    // outer side carries no qual, so Postgres scans the whole table and joins to the bounded set
+    // afterwards — a full seq scan that grows with the tenant. `ctid = any(array(select ...))`
+    // makes the inner select an InitPlan and the outer a Tid Scan, so the statement touches only
+    // the `limit` rows it deletes. `ctid` is stable for this table because logs are append-only; a
+    // row updated between the InitPlan and the scan would simply not be deleted.
+    // Tenant isolation is enforced by RLS through the tenant-scoped pool.
+    const rows = await pool.any<{ createdAt: number }>(sql`
+      delete from ${table}
+      where ctid = any(array(
+        select ctid
+        from ${table}
+        ${buildLogConditionSql({ startTime, endTime })}
+        order by ${fields.createdAt}, ${fields.id}
+        limit ${limit}
+      ))
+      returning ${fields.createdAt}
+    `);
+
+    // Nothing matched: report an empty batch and omit `deletedRange` entirely. Returning early is
+    // also what keeps the `±Infinity` seeds below from ever reaching the response, where
+    // `JSON.stringify` would render an infinite bound as `null`.
+    if (rows.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    // This repo's pools use slonik's default `createTypeParserPreset`, whose `timestamptz`
+    // parser is `Date.parse(value)`, so the column arrives as a unix-millisecond number.
+    const timestamps = rows.map(({ createdAt }) => createdAt);
+
+    // Fold instead of spreading into `Math.min` / `Math.max`: the spread is limited by the
+    // engine's maximum argument count, which `maxDeleteLimit` could exceed if it is raised.
+    //
+    // The seeds are the identity elements for min/max. `rows` is non-empty here (the empty case
+    // returned above), so both are always replaced by real timestamps before this is returned.
+    const deletedRange = timestamps.reduce(
+      (range, timestamp) => ({
+        oldest: Math.min(range.oldest, timestamp),
+        newest: Math.max(range.newest, timestamp),
+      }),
+      { oldest: Number.POSITIVE_INFINITY, newest: Number.NEGATIVE_INFINITY }
+    );
+
+    return {
+      deletedCount: timestamps.length,
+      deletedRange,
+    };
+  };
 
   const getHookExecutionStatsByHookId = async (hookId: string) => {
     const startTimeExclusive = subDays(new Date(), 1).getTime();
@@ -132,7 +211,8 @@ export const createLogQueries = (pool: CommonQueryMethods) => {
       count(case when ${fields.payload}->>'result' = 'Success' then 1 end) as success_count
       from ${table}
       where ${fields.createdAt} > to_timestamp(${startTimeExclusive}::double precision / 1000)
-      and ${fields.payload}->>'hookId' = ${hookId}
+      and ${fields.payloadHookId} = ${hookId}
+      and not (${fields.payload} ? 'nextAttemptAt')
     `);
   };
 
@@ -142,6 +222,7 @@ export const createLogQueries = (pool: CommonQueryMethods) => {
     countLogs,
     findLogs,
     findLogById,
+    deleteLogsInRange,
     getHookExecutionStatsByHookId,
   };
 };

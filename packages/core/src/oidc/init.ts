@@ -16,7 +16,8 @@ import {
   ExtraParamsKey,
   type Json,
 } from '@logto/schemas';
-import { conditional, trySafe, tryThat } from '@silverhand/essentials';
+import { conditional, trySafe } from '@silverhand/essentials';
+import { NotFoundError } from '@silverhand/slonik';
 import { type i18n } from 'i18next';
 import { type KoaContextWithOIDC, Provider, type ResourceServer, errors } from 'oidc-provider';
 import getRawBody from 'raw-body';
@@ -85,6 +86,10 @@ import { getAcceptedUserClaims, getUserClaimsData } from './scope.js';
 
 // Temporarily removed 'EdDSA' since it's not supported by browser yet
 const supportedSigningAlgs = Object.freeze(['RS256', 'PS256', 'ES256', 'ES384', 'ES512'] as const);
+
+// Routes where findAccount loads the browser session's account without rotating the session ID, so
+// destroying the session removes its stored row. `resume` and `device_resume` rotate it first.
+const sessionAccountRoutes = new Set(['authorization', 'code_verification']);
 
 export default function initOidc(
   tenantId: string,
@@ -173,13 +178,12 @@ export default function initOidc(
   // and keeping the reference of the `envSet` object helps dynamically update oidc provider configs.
   const oidc = new Provider(envSet.oidc.issuer, {
     adapter: postgresAdapter.bind(null, envSet, queries),
-    // Align the error response regardless of the request format. It will be `application/json` by default.
-    // Rendering different error response based on the request format is okay, but it brought more trouble
-    // since `renderError` will be only called when the request prefers `text/html` format.
+    // The provider's `error_handler.js` only calls `renderError` when the request prefers HTML, and
+    // sets the same body otherwise. Its `authorization_error_handler.js` calls it for any `Accept`.
+    // Either way the object reaches `koaOidcErrorHandler`, the one place that decides the format,
+    // unless `koaCompress` has already compressed a large one (see the handler's known limit).
     //
     // See https://github.com/panva/node-oidc-provider/blob/37d0a6cfb3c618141a44cbb904ce45659438f821/lib/shared/error_handler.js#L48-L55
-    //
-    // Since we prefer a more consistent error response, we will handle it in `koaOidcErrorHandler` middleware.
     renderError: (ctx, out, _error) => {
       ctx.body = out;
     },
@@ -211,6 +215,12 @@ export default function initOidc(
     },
     conformIdTokenClaims: false,
     ...getProviderFetchConfig(),
+    // In oidc-provider v9, `jwks_uri` and `sector_identifier_uri` default to no limit.
+    fetchResponseBodyLimits: {
+      'client_id metadata document': 5 * 1024,
+      jwks_uri: 64 * 1024,
+      sector_identifier_uri: 64 * 1024,
+    },
     features: {
       userinfo: { enabled: true },
       revocation: { enabled: true },
@@ -224,7 +234,7 @@ export default function initOidc(
       dPoP: { enabled: false },
       backchannelLogout: { enabled: true },
       deviceFlow: deviceFlowConfig,
-      ...buildClientIdMetadataDocumentFeature(envSet, queries.cimd),
+      ...buildClientIdMetadataDocumentFeature(envSet, queries),
       rpInitiatedLogout: {
         logoutSource: (ctx, form) => {
           // eslint-disable-next-line no-template-curly-in-string
@@ -276,7 +286,7 @@ export default function initOidc(
       // Evaluate `acr_values` and `max_age` strictly and route step-up prompts; without the policy
       // the provider ignores `acr_values`, which OIDC treats as voluntary.
       policy: buildInteractionPolicy(),
-      url: (ctx, { params: { client_id: appId }, prompt }) => {
+      url: async (ctx, { params: { client_id: appId }, prompt }) => {
         const params = trySafe(() => extraParamsObjectGuard.parse(ctx.oidc.params ?? {})) ?? {};
         const resolvedAppId = readOptionalQueryString(appId);
         const sharedParams = {
@@ -329,7 +339,24 @@ export default function initOidc(
 
         switch (prompt.name) {
           case 'login': {
-            return '/' + buildLoginPromptUrl(params, sharedParams, prompt.details);
+            // Third-party and CIMD clients usually show the consent screen after sign-in, which
+            // already holds the session open. Re-authentication with an existing grant can skip
+            // consent and redirect right away; that falls back to the default behavior.
+            const { [ExtraParamsKey.ConfirmRedirectPolicy]: confirmRedirectPolicy, ...rest } =
+              params;
+            const shouldDropConfirmRedirect =
+              confirmRedirectPolicy !== undefined &&
+              resolvedAppId !== undefined &&
+              (await isThirdPartyApplication(queries, resolvedAppId));
+
+            return (
+              '/' +
+              buildLoginPromptUrl(
+                shouldDropConfirmRedirect ? rest : params,
+                sharedParams,
+                prompt.details
+              )
+            );
           }
 
           case 'consent': {
@@ -477,16 +504,27 @@ export default function initOidc(
     // built-in `acr` claim to `claims_supported` once at least one value is configured.
     acrValues: [...logtoAcrValues],
     // https://github.com/panva/node-oidc-provider/tree/main/docs#findaccount
-    findAccount: async (_ctx, sub) => {
-      // The user may be deleted after the token is issued
-      const user = await tryThat(findUserById(sub), () => {
-        throw new errors.InvalidGrant('user not found');
+    findAccount: async ({ oidc }, sub) => {
+      const user = await findUserById(sub).catch((error: unknown) => {
+        if (!(error instanceof NotFoundError)) {
+          throw new errors.InvalidGrant('user not found');
+        }
       });
 
-      // Suspension revokes the user's sessions and tokens; reject here as well so any token
-      // that survives a partial revocation still cannot be used.
-      if (user.isSuspended) {
-        throw new errors.InvalidGrant('user is suspended');
+      if (!user || user.isSuspended) {
+        const { route, session, provider } = oidc;
+        if (sessionAccountRoutes.has(route) && session?.accountId === sub) {
+          // Returning undefined skips grant loading, but the login policy still checks the
+          // session's accountId. Replace the whole session so no stale grant or ACR is reused.
+          await session.destroy();
+          const anonymousSession = new provider.Session();
+          // eslint-disable-next-line @silverhand/fp/no-mutating-assign -- replace the provider's mutable session for the rest of this request
+          Object.assign(oidc, { session: anonymousSession });
+          oidc.entity('Session', anonymousSession);
+          return;
+        }
+
+        throw new errors.InvalidGrant(user ? 'user is suspended' : 'user not found');
       }
 
       return {
@@ -546,6 +584,16 @@ export default function initOidc(
 
         if (defaultTtl !== undefined) {
           return defaultTtl;
+        }
+
+        /**
+         * A CIMD document declares its own `application_type` and auth method, so the default
+         * branch above can't be trusted to apply. Keep the expiration from the first issuance on
+         * every CIMD rotation, so the configured lifetime stays fixed.
+         */
+        const { RotatedRefreshToken: rotatedRefreshToken } = ctx.oidc.entities;
+        if (rotatedRefreshToken && shouldTreatAsCimdClient(envSet, client.clientId)) {
+          return rotatedRefreshToken.remainingTTL;
         }
 
         /** Customized logic for Refresh Token TTL */

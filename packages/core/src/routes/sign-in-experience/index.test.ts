@@ -5,6 +5,7 @@ import {
   ForgotPasswordMethod,
   MfaFactor,
   MfaPolicy,
+  MfaVerificationCodeEnrollment,
   resolveLicenseQuota,
   type AccountCenter,
   type LicenseQuota,
@@ -12,6 +13,7 @@ import {
   type CreateSignInExperience,
 } from '@logto/schemas';
 import { pickDefault, createMockUtils } from '@logto/shared/esm';
+import Router from 'koa-router';
 
 import {
   mockFacebookConnector,
@@ -33,6 +35,8 @@ import {
 import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import LicenseReader from '#src/license/LicenseReader.js';
+import { buildRouterObjects } from '#src/routes/swagger/utils/operation.js';
+import { resetDevFeaturesEnabled, setDevFeaturesEnabled } from '#src/test-utils/dev-features.js';
 import { buildLicensePayload } from '#src/test-utils/license.js';
 import { MockTenant } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
@@ -67,14 +71,14 @@ const { validateSignIn, validateSignUp } = await mockEsmWithActual(
 
 const signInExperiences = {
   findDefaultSignInExperience: jest.fn(async () => mockSignInExperience),
-  updateDefaultSignInExperience: async (
-    data: Partial<CreateSignInExperience>
-  ): Promise<SignInExperience> => ({
-    ...mockSignInExperience,
-    ...data,
-  }),
+  updateDefaultSignInExperience: jest.fn(
+    async (data: Partial<CreateSignInExperience>): Promise<SignInExperience> => ({
+      ...mockSignInExperience,
+      ...data,
+    })
+  ),
 };
-const { findDefaultSignInExperience } = signInExperiences;
+const { findDefaultSignInExperience, updateDefaultSignInExperience } = signInExperiences;
 
 const validateLanguageInfo = jest.fn();
 const mockGetLogtoConnectors = jest.fn(async () => logtoConnectors);
@@ -96,7 +100,6 @@ const signInExperienceRequester = createRequester({
   authedRoutes: signInExperiencesRoutes,
   tenantContext,
 });
-const originalIsDevFeaturesEnabled = EnvSet.values.isDevFeaturesEnabled;
 const originalIsCloud = EnvSet.values.isCloud;
 const originalIsProduction = EnvSet.values.isProduction;
 
@@ -105,8 +108,7 @@ const createDevFeaturesDisabledRequester = (
 ) => {
   // Toggle EnvSet in place instead of resetting modules and re-importing the route graph,
   // which is slow enough to hit the default Jest timeout on CI.
-  // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
-  (EnvSet.values as { isDevFeaturesEnabled: boolean }).isDevFeaturesEnabled = false;
+  setDevFeaturesEnabled(false);
   // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
   (EnvSet.values as { isCloud: boolean }).isCloud = false;
   // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
@@ -198,8 +200,7 @@ const createCustomUiCspRequester = async ({
   isCloud = true,
   isProduction = false,
 } = {}) => {
-  // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
-  (EnvSet.values as { isDevFeaturesEnabled: boolean }).isDevFeaturesEnabled = isDevFeaturesEnabled;
+  setDevFeaturesEnabled(isDevFeaturesEnabled);
   // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
   (EnvSet.values as { isCloud: boolean }).isCloud = isCloud;
   // eslint-disable-next-line @silverhand/fp/no-mutation -- Toggle EnvSet in this route test without reloading mocked modules.
@@ -481,6 +482,76 @@ describe('PATCH /sign-in-exp', () => {
 
     expect(response).toMatchObject({
       status: 422,
+    });
+  });
+
+  it('should accept legacy UserControlled mfa.policy and store PromptAtSignInAndSignUp', async () => {
+    const response = await signInExperienceRequester.patch('/sign-in-exp').send({
+      mfa: {
+        policy: 'UserControlled',
+        factors: [MfaFactor.TOTP],
+      },
+    });
+
+    expect(response).toMatchObject({
+      status: 200,
+      body: {
+        ...mockSignInExperience,
+        mfa: {
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
+          factors: [MfaFactor.TOTP],
+        },
+      },
+    });
+    expect(updateDefaultSignInExperience).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mfa: {
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
+          factors: [MfaFactor.TOTP],
+        },
+      })
+    );
+  });
+
+  it('should reject invalid mfa.policy values', async () => {
+    const response = await signInExperienceRequester.patch('/sign-in-exp').send({
+      mfa: {
+        policy: 'InvalidPolicy',
+        factors: [],
+      },
+    });
+
+    expect(response).toMatchObject({
+      status: 400,
+    });
+  });
+
+  it('should generate OpenAPI schema for PATCH /sign-in-exp with MfaPolicy enum values', () => {
+    const router = new Router();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- `Router` type arg differs from `ManagementApiRouter` in route test setup
+    signInExperiencesRoutes(router as any, tenantContext);
+    const operations = buildRouterObjects([router]);
+    const patchOperation = operations.find(
+      ({ path, method }) => path === '/api/sign-in-exp' && method === 'patch'
+    );
+
+    expect(patchOperation?.operation.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: {
+            properties: {
+              mfa: {
+                properties: {
+                  policy: {
+                    type: 'string',
+                    enum: Object.values(MfaPolicy),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
   });
 
@@ -867,9 +938,7 @@ describe('PATCH /sign-in-exp', () => {
 
 describe('sign-in experience routes with dev features disabled', () => {
   afterEach(() => {
-    // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
-    (EnvSet.values as { isDevFeaturesEnabled: boolean }).isDevFeaturesEnabled =
-      originalIsDevFeaturesEnabled;
+    resetDevFeaturesEnabled();
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
     (EnvSet.values as { isCloud: boolean }).isCloud = originalIsCloud;
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
@@ -924,6 +993,20 @@ describe('sign-in experience routes with dev features disabled', () => {
     expect(updateDefaultSignInExperience).toHaveBeenCalledWith({ adaptiveMfa, mfa });
     expect(response.status).toEqual(200);
     expect(response.body).toEqual(expect.objectContaining({ adaptiveMfa, mfa }));
+  });
+
+  it('should store the MFA verification code enrollment mode', async () => {
+    const { requester, updateDefaultSignInExperience } = createDevFeaturesDisabledRequester();
+    const mfa = {
+      policy: MfaPolicy.PromptAtSignInAndSignUp,
+      factors: [MfaFactor.TOTP],
+      verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+    };
+
+    const response = await requester.patch('/sign-in-exp').send({ mfa });
+
+    expect(response.status).toEqual(200);
+    expect(updateDefaultSignInExperience).toHaveBeenLastCalledWith({ mfa });
   });
 
   it('should include custom allowlist in GET response', async () => {
@@ -1016,9 +1099,7 @@ describe('PATCH /sign-in-exp signUpProfileFields', () => {
 describe('PATCH /sign-in-exp customUiCsp', () => {
   afterEach(() => {
     jest.restoreAllMocks();
-    // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
-    (EnvSet.values as { isDevFeaturesEnabled: boolean }).isDevFeaturesEnabled =
-      originalIsDevFeaturesEnabled;
+    resetDevFeaturesEnabled();
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
     (EnvSet.values as { isCloud: boolean }).isCloud = originalIsCloud;
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
@@ -1241,9 +1322,7 @@ describe('PATCH /sign-in-exp crossOriginOpenerPolicy', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
-    // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
-    (EnvSet.values as { isDevFeaturesEnabled: boolean }).isDevFeaturesEnabled =
-      originalIsDevFeaturesEnabled;
+    resetDevFeaturesEnabled();
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
     (EnvSet.values as { isCloud: boolean }).isCloud = originalIsCloud;
     // eslint-disable-next-line @silverhand/fp/no-mutation -- Restore EnvSet after each feature-gate test.
@@ -1262,15 +1341,15 @@ describe('PATCH /sign-in-exp crossOriginOpenerPolicy', () => {
     expect(guardTenantUsageByKey).toHaveBeenCalledWith('bringYourUiEnabled');
   });
 
-  it('should reject a policy when dev features are disabled', async () => {
+  it('should persist a policy when dev features are disabled', async () => {
     const { requester, updateDefaultSignInExperience, guardTenantUsageByKey } =
       await createCustomUiCspRequester({ isDevFeaturesEnabled: false });
 
     const response = await requester.patch('/sign-in-exp').send({ crossOriginOpenerPolicy });
 
-    expect(response.status).toEqual(400);
-    expect(updateDefaultSignInExperience).not.toHaveBeenCalled();
-    expect(guardTenantUsageByKey).not.toHaveBeenCalled();
+    expect(response.status).toEqual(200);
+    expect(updateDefaultSignInExperience).toHaveBeenCalledWith({ crossOriginOpenerPolicy });
+    expect(guardTenantUsageByKey).toHaveBeenCalledWith('bringYourUiEnabled');
   });
 
   it('should not persist a policy when the Bring your UI quota guard rejects', async () => {
@@ -1312,9 +1391,9 @@ describe('PATCH /sign-in-exp crossOriginOpenerPolicy', () => {
     expect(updateDefaultSignInExperience).toHaveBeenCalledWith({ crossOriginOpenerPolicy });
   });
 
-  it('should allow unsafe-none without dev features or a quota check', async () => {
+  it('should allow unsafe-none without Bring your UI', async () => {
     const { requester, updateDefaultSignInExperience, guardTenantUsageByKey } =
-      await createCustomUiCspRequester({ isDevFeaturesEnabled: false, isCloud: false });
+      await createCustomUiCspRequester({ isCloud: false });
 
     const response = await requester
       .patch('/sign-in-exp')

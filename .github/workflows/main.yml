@@ -31,7 +31,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Sync connector presets
@@ -60,7 +60,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Build
@@ -79,7 +79,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Prepack
@@ -101,7 +101,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Prepack
@@ -129,21 +129,31 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Build for test
         run: pnpm -r build:test
 
-      # Playwright 1.56's browser installer hangs on Node.js 26; the root `pnpm.overrides` pins
-      # 1.64.1 so this step and the element tests use a version that works.
+      # Playwright 1.56's browser installer hangs on Node.js 26; the `overrides` in
+      # pnpm-workspace.yaml pin 1.64.1 so this step and the element tests use a version that works.
       - name: Install playwright for element tests
         working-directory: ./packages/elements
         timeout-minutes: 20
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Setup Postgres
+        uses: ikalnytskyi/action-setup-postgres@v6
+
+      - name: Setup job queue test database
+        run: pnpm cli db seed --test
+        env:
+          DB_URL: postgres://postgres:postgres@localhost:5432/job_queue_test
+
       - name: Test
         run: pnpm ci:test
+        env:
+          JOB_QUEUE_TEST_DB_URL: postgres://postgres:postgres@localhost:5432/job_queue_test
 
       - name: Codecov core
         uses: codecov/codecov-action@v4
@@ -208,9 +218,19 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
           run-install: false
+
+      # Releases before the pnpm 12 upgrade keep their pnpm settings in the `pnpm` field of
+      # package.json, which pnpm 12 ignores, so run their steps with pnpm 10.
+      - name: Setup pnpm for alteration
+        working-directory: ./alteration
+        run: |
+          if jq -e '.pnpm' package.json > /dev/null; then
+            npm i -g --prefix "$RUNNER_TEMP/pnpm-10" pnpm@10
+            echo "ALTERATION_PNPM_BIN=$RUNNER_TEMP/pnpm-10/bin:" >> "$GITHUB_ENV"
+          fi
 
       # ** Prepack packages **
       - name: Prepack fresh
@@ -219,10 +239,9 @@ jobs:
 
       - name: Prepack alteration
         working-directory: ./alteration
-        # The pinned release tag predates the pnpm 12 migration (`engines.pnpm` is ^9||^10 and
-        # its overrides live in package.json's `pnpm` field, which pnpm 12 ignores) — install
-        # and build it under pnpm 10 instead of the workspace's pnpm 12.
-        run: npx -y pnpm@10.18.2 i && npx -y pnpm@10.18.2 prepack
+        run: |
+          export PATH="$ALTERATION_PNPM_BIN$PATH"
+          pnpm i && pnpm prepack
       # ** End **
 
       - name: Setup Postgres
@@ -240,6 +259,7 @@ jobs:
         # Same pnpm 12 verify-deps-before-run trap as Prepack alteration: scripts must run
         # under pnpm 10 here too.
         run: |
+          export PATH="$ALTERATION_PNPM_BIN$PATH"
           cd packages/cli
           npx -y pnpm@10.18.2 start db seed --test
         env:
@@ -261,6 +281,7 @@ jobs:
       - name: Setup old database
         working-directory: ./alteration
         run: |
+          export PATH="$ALTERATION_PNPM_BIN$PATH"
           cd packages/cli
           npx -y pnpm@10.18.2 start db seed --test
         env:

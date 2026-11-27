@@ -1,4 +1,9 @@
-import { MfaFactor, MfaPolicy, OrganizationRequiredMfaPolicy } from '@logto/schemas';
+import {
+  MfaFactor,
+  MfaPolicy,
+  MfaVerificationCodeEnrollment,
+  OrganizationRequiredMfaPolicy,
+} from '@logto/schemas';
 
 import { type MfaConfigForm } from '../types';
 
@@ -18,7 +23,9 @@ const baseForm: MfaConfigForm = {
   backupCodeEnabled: false,
   emailVerificationCodeEnabled: false,
   phoneVerificationCodeEnabled: false,
+  verificationCodeEnrollment: MfaVerificationCodeEnrollment.Implicit,
   organizationRequiredMfaPolicy: undefined,
+  additionalBindingSuggestionEnabled: true,
   adaptiveMfaEnabled: false,
   trustedDeviceEnabled: false,
   trustedDeviceDurationDays: 30,
@@ -76,6 +83,38 @@ test('builds payload with adaptive MFA and trusted-device policy', () => {
     adaptiveMfa: { enabled: true },
     trustedDevice: { enabled: false, durationDays: 30 },
   });
+});
+
+test('round-trips the tenant switch for the additional MFA factor suggestion', () => {
+  const skipped = convertMfaConfigToForm({
+    policy: MfaPolicy.Mandatory,
+    factors: [MfaFactor.TOTP],
+    skipAdditionalBindingSuggestion: true,
+  });
+  expect(skipped.additionalBindingSuggestionEnabled).toBe(false);
+  expect(buildMfaPatchPayload(skipped).mfa.skipAdditionalBindingSuggestion).toBe(true);
+
+  const suggested = convertMfaConfigToForm({ policy: MfaPolicy.Mandatory, factors: [] });
+  expect(suggested.additionalBindingSuggestionEnabled).toBe(true);
+  expect(buildMfaPatchPayload(suggested).mfa).not.toHaveProperty('skipAdditionalBindingSuggestion');
+});
+
+test('round-trips the email and phone MFA enrollment mode', () => {
+  const explicit = convertMfaConfigToForm({
+    policy: MfaPolicy.NoPrompt,
+    factors: [MfaFactor.EmailVerificationCode],
+    verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+  });
+  expect(buildMfaPatchPayload(explicit).mfa.verificationCodeEnrollment).toBe(
+    MfaVerificationCodeEnrollment.Explicit
+  );
+
+  const implicit = convertMfaConfigToForm({
+    policy: MfaPolicy.NoPrompt,
+    factors: [MfaFactor.EmailVerificationCode],
+  });
+  expect(implicit.verificationCodeEnrollment).toBe(MfaVerificationCodeEnrollment.Implicit);
+  expect(buildMfaPatchPayload(implicit).mfa).not.toHaveProperty('verificationCodeEnrollment');
 });
 
 test('includes configured trusted-device policy', () => {

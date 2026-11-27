@@ -106,10 +106,9 @@ const sign_in_exp = {
       '請輸入有效的來源表達式。請使用 https:// URL；connect-src 也支援 wss://。不支援 CSP 關鍵字和分號。',
     csp_source_duplicate_error: '此來源表達式已在清單中。',
     coop_tip: '將你的自訂登入介面與跨來源視窗隔離。只會在提供自訂 UI 資源時套用。',
-    coop_unsafe_none: '未設定（預設）',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups（建議）',
+    coop_unsafe_none: '未設定（無標頭）',
     coop_warning:
-      '在跨來源彈出視窗中開啟登入頁並依賴 window.opener 的應用程式將無法正常運作。same-origin 也會切斷自訂介面本身開啟的彈出視窗，例如社群登入視窗。',
+      '在彈出視窗中開啟登入頁並依賴 window.opener 的應用程式將無法正常運作。自訂介面開啟的彈出視窗在返回自訂介面時（例如社群登入回呼）也會失去 window.opener；使用 same-origin 時，彈出視窗一開啟就會失去它。',
   },
   account_center: {
     recent_authentication: {
@@ -187,7 +186,6 @@ const sign_in_exp = {
       social: '社群身分',
       password: '密碼',
       mfa: '多重驗證',
-      mfa_description: '讓使用者可以在帳號中心管理其多重驗證方式。',
       passkey: 'Passkey',
       username: '使用者名稱',
       name: '姓名',
@@ -235,9 +233,9 @@ const sign_in_exp = {
       flows_title: '整合預構建安全設置流程',
       single_task_flows_title: '整合現成的單一資料更新流程',
       flows_description:
-        '結合你的域名與路徑形成你的帳戶設置 URL（例如：https://auth.foo.com/account/email）。你可以選擇添加 `redirect=` 在成功更新後將用戶返回到你的應用，添加 `show_success=true` 以保持成功頁面可見，添加 `ui_locales=` 以覆蓋預設語言，或添加 `identifier=` 以在電子郵件、電話或使用者名稱路徑中預填新的值。',
+        '結合你的域名與路徑形成你的帳戶設置 URL（例如：https://auth.foo.com/account/email）。你可以選擇添加 `redirect=` 在成功更新後將用戶返回到你的應用，添加 `show_success=true` 以保持成功頁面可見，添加 `ui_locales=` 以覆蓋預設語言，添加 `login_hint=` 以在登入頁面預填識別碼，或添加 `identifier=` 以在電子郵件、電話或使用者名稱路徑中預填新的值。',
       single_task_flows_description:
-        '結合你的域名與路徑形成你的個人資料更新 URL（例如：https://auth.foo.com/account/profile）。你可以選擇添加 `redirect=` 在成功更新後將用戶返回到你的應用，或添加 `ui_locales=` 以覆蓋預設語言。',
+        '直接將使用者導向特定流程（例如：電子郵件綁定）。你可以選擇添加 `redirect=` 在成功更新後將用戶返回到你的應用，添加 `show_success=true` 以保持成功頁面可見，添加 `ui_locales=` 以覆蓋預設語言，添加 `login_hint=` 以在登入頁面預填識別碼，或添加 `identifier=` 以在電子郵件、電話或使用者名稱路徑中預填新的值。',
       tooltips: {
         email: '更新你的主要電子郵件地址',
         phone: '更新你的主要電話號碼',

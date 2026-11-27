@@ -71,7 +71,6 @@ const account_center = {
     passkeys_count_other: '{{count}} passkeys',
     backup_codes_count_one: '{{count}} código restante',
     backup_codes_count_other: '{{count}} códigos restantes',
-    view: 'Ver',
     manage: 'Gestionar',
     turn_on_2_step_verification_description:
       'Añade una capa extra de seguridad. Se te pedirá un segundo paso de verificación al iniciar sesión.',
@@ -106,6 +105,13 @@ const account_center = {
     email_removed: 'Dirección de correo electrónico eliminada correctamente.',
     phone_removed: 'Número de teléfono eliminado correctamente.',
     username_removed: 'Nombre de usuario eliminado correctamente.',
+    remove_email_verification_code_confirmation_title: 'Eliminar código de verificación por correo',
+    remove_email_verification_code_confirmation_description:
+      'Ya no recibirás códigos de verificación de dos pasos en esta dirección de correo. La dirección de correo se mantiene en tu cuenta.',
+    remove_phone_verification_code_confirmation_title:
+      'Eliminar código de verificación por teléfono',
+    remove_phone_verification_code_confirmation_description:
+      'Ya no recibirás códigos de verificación de dos pasos en este número de teléfono. El número de teléfono se mantiene en tu cuenta.',
     trusted_devices: {
       title: 'Dispositivos de confianza de MFA',
       current_device: 'Dispositivo actual',

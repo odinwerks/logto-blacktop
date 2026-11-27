@@ -200,23 +200,22 @@ const verifyIdentifierPassword = async (
           password,
         };
 
-        const actionResult = validatePostFirstFactorVerificationActionResult({
+        const actionResult = await libraries.actions.runAction({
+          key: LogtoActionKey.PostFirstFactorVerification,
           event,
-          result: await libraries.actions.runAction({
-            key: LogtoActionKey.PostFirstFactorVerification,
-            event,
-            auditContext: {
-              createLog: ctx.createLog,
-              sessionId: ctx.interactionDetails.jti,
-              ...getClientIdentifierPayload(
-                conditional(
-                  typeof ctx.interactionDetails.params.client_id === 'string' &&
-                    ctx.interactionDetails.params.client_id
-                )
-              ),
-              userId: existingUser?.id,
-            },
-          }),
+          auditContext: {
+            createLog: ctx.createLog,
+            sessionId: ctx.interactionDetails.jti,
+            ...getClientIdentifierPayload(
+              conditional(
+                typeof ctx.interactionDetails.params.client_id === 'string' &&
+                  ctx.interactionDetails.params.client_id
+              )
+            ),
+            userId: existingUser?.id,
+          },
+          validateResult: (result) =>
+            validatePostFirstFactorVerificationActionResult({ event, result }),
         });
 
         if (actionResult.action === 'rejectInvalidCredentials') {
@@ -244,14 +243,19 @@ const verifyIdentifierPassword = async (
   }
 
   const { actionResult, userProfile } = verificationResult;
+  const mfaVerifications = conditional(
+    actionResult.mfaVerifications && { mfaVerifications: actionResult.mfaVerifications }
+  );
   const verifiedUser =
     actionResult.action === 'createUser'
       ? await experienceInteraction.provisionLibrary.createUser(userProfile, {
           checkIdentifierCollision: true,
           mergeCustomData: true,
+          ...mfaVerifications,
         })
       : await experienceInteraction.provisionLibrary.updateUser(actionResult.userId, userProfile, {
           mergeCustomData: true,
+          ...mfaVerifications,
         });
 
   passwordVerification.markAsVerified();

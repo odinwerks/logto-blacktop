@@ -3,6 +3,7 @@ import {
   AdditionalIdentifier,
   InteractionEvent,
   LogtoActionKey,
+  MfaFactor,
   SentinelActivityAction,
   SignInIdentifier,
   UsersPasswordEncryptionMethod,
@@ -12,6 +13,10 @@ import { createMockUtils } from '@logto/shared/esm';
 
 import { mockUser } from '#src/__mocks__/user.js';
 import RequestError from '#src/errors/RequestError/index.js';
+import {
+  type ActionResultValidation,
+  resolveActionResultValidation,
+} from '#src/libraries/action.js';
 
 const { jest } = import.meta;
 const { mockEsm } = createMockUtils(jest);
@@ -192,7 +197,10 @@ const registerRoute = () => {
     {
       libraries: {
         actions: {
-          runAction,
+          // `runAction` mocks the raw script result; validation runs as it does in `ActionLibrary`.
+          runAction: async <Result>(input: {
+            validateResult: (result: unknown) => ActionResultValidation<Result>;
+          }) => resolveActionResultValidation(input.validateResult(await runAction(input))),
         },
       },
       queries: {
@@ -309,6 +317,8 @@ describe('password verification route PostFirstFactorVerification fallback', () 
     await expect(getSentinelPromise()).rejects.toBe(invalidCredentialsError);
     expect(runAction).toHaveBeenCalledWith({
       key: LogtoActionKey.PostFirstFactorVerification,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Jest asymmetric matcher is typed as `any`.
+      validateResult: expect.any(Function),
       auditContext: {
         createLog,
         sessionId,
@@ -431,6 +441,8 @@ describe('password verification route PostFirstFactorVerification fallback', () 
 
     expect(runAction).toHaveBeenCalledWith({
       key: LogtoActionKey.PostFirstFactorVerification,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Jest asymmetric matcher is typed as `any`.
+      validateResult: expect.any(Function),
       auditContext: {
         createLog,
         sessionId,
@@ -471,6 +483,43 @@ describe('password verification route PostFirstFactorVerification fallback', () 
       { mergeCustomData: true }
     );
     expect(passwordVerificationRecord.markAsVerified).toHaveBeenCalled();
+  });
+
+  it('passes migrated MFA factors to user provisioning', async () => {
+    const handler = registerRoute();
+    const ctx = createContext();
+
+    passwordVerificationRecord.verify.mockRejectedValueOnce(invalidCredentialsError);
+    findUserByEmail.mockResolvedValueOnce(mockUser);
+    runAction.mockResolvedValueOnce({
+      action: 'updateUser',
+      passwordVerified: true,
+      user: {},
+      mfaVerifications: [
+        {
+          type: MfaFactor.TOTP,
+          secret: 'JBSWY3DPEHPK3PXP',
+        },
+      ],
+    });
+
+    await handler(ctx, jest.fn().mockImplementation(resolveVoid));
+
+    expect(updateUser).toHaveBeenCalledWith(
+      mockUser.id,
+      {
+        ...passwordHashPayload,
+      },
+      {
+        mergeCustomData: true,
+        mfaVerifications: [
+          expect.objectContaining({
+            type: MfaFactor.TOTP,
+            key: 'JBSWY3DPEHPK3PXP',
+          }),
+        ],
+      }
+    );
   });
 
   it('surfaces identity conflict when the action create result targets an existing user', async () => {

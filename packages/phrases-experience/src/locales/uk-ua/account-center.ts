@@ -68,7 +68,6 @@ const account_center = {
     passkeys_count_other: '{{count}} passkeys',
     backup_codes_count_one: '{{count}} код залишився',
     backup_codes_count_other: '{{count}} кодів залишилось',
-    view: 'Перегляд',
     manage: 'Керування',
     turn_on_2_step_verification_description:
       'Додайте додатковий рівень безпеки. При вході вам буде запропоновано другий крок верифікації.',
@@ -102,6 +101,13 @@ const account_center = {
     email_removed: 'Адресу електронної пошти успішно видалено.',
     phone_removed: 'Номер телефону успішно видалено.',
     username_removed: "Ім'я користувача успішно видалено.",
+    remove_email_verification_code_confirmation_title:
+      'Видалити код підтвердження електронної пошти',
+    remove_email_verification_code_confirmation_description:
+      'Ви більше не отримуватимете коди двоетапної перевірки на цю адресу електронної пошти. Адреса електронної пошти залишиться у вашому обліковому записі.',
+    remove_phone_verification_code_confirmation_title: 'Видалити код підтвердження телефону',
+    remove_phone_verification_code_confirmation_description:
+      'Ви більше не отримуватимете коди двоетапної перевірки на цей номер телефону. Номер телефону залишиться у вашому обліковому записі.',
     trusted_devices: {
       title: 'Довірені пристрої MFA',
       current_device: 'Поточний пристрій',

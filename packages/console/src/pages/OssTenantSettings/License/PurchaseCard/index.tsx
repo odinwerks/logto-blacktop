@@ -16,7 +16,7 @@ function PurchaseCard() {
       <div className={styles.purchase}>
         <Button
           type="primary"
-          title="tenants.license.purchase_button"
+          title="tenants.license.buy_license_button"
           trailingIcon={<ExternalLinkIcon />}
           onClick={() => {
             window.open(buildLicensePurchaseUrl(), '_blank', 'noopener,noreferrer');

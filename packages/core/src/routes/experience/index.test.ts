@@ -14,6 +14,7 @@ import {
   LogtoAcr,
   MfaFactor,
   MfaPolicy,
+  MfaVerificationCodeEnrollment,
   SignInIdentifier,
   VerificationType,
   type Mfa,
@@ -298,7 +299,7 @@ describe('PUT /experience', () => {
     reauthenticationRequired: false,
   };
   const totpUser = { ...mockUser, mfaVerifications: [mockUserTotpMfaVerification] };
-  const totpMfa: Mfa = { policy: MfaPolicy.UserControlled, factors: [MfaFactor.TOTP] };
+  const totpMfa: Mfa = { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [MfaFactor.TOTP] };
 
   const createStepUpRequester = ({
     user = totpUser,
@@ -401,7 +402,7 @@ describe('PUT /experience', () => {
     // does not enable here.
     const { requester, provider } = createStepUpRequester({
       user: mockUser,
-      mfa: { policy: MfaPolicy.UserControlled, factors: [] },
+      mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [] },
     });
 
     const response = await requester
@@ -423,7 +424,7 @@ describe('PUT /experience', () => {
     // session carries: there is nothing to ask for, and nothing verified to refresh `auth_time`.
     const { requester, provider } = createStepUpRequester({
       user: mockUser,
-      mfa: { policy: MfaPolicy.UserControlled, factors: [] },
+      mfa: { policy: MfaPolicy.PromptAtSignInAndSignUp, factors: [] },
       details: {
         authenticationContext: {
           requestedAcrValues: [LogtoAcr.Mfa, LogtoAcr.FirstFactor],
@@ -583,7 +584,7 @@ describe('step-up route allow-list', () => {
       createRequesterWithMocks({
         user: { ...mockUser, mfaVerifications: [mockUserWebAuthnMfaVerification] },
         mfa: {
-          policy: MfaPolicy.UserControlled,
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
           factors: [MfaFactor.TOTP, MfaFactor.BackupCode],
         },
         interactionResult: {
@@ -987,6 +988,49 @@ describe('POST /experience/profile/mfa', () => {
       expect(response.body).toMatchObject({ code: 'session.mfa.require_mfa_verification' });
     }
   );
+
+  it('rejects email/phone MFA binding when the factor is disabled in sign-in experience', async () => {
+    const user = {
+      ...mockUser,
+      primaryEmail: 'alice@logto.dev',
+      mfaVerifications: [],
+    };
+    const { requester } = createRequesterWithMocks({
+      user,
+      mfa: { policy: MfaPolicy.Mandatory, factors: [MfaFactor.TOTP] },
+      interactionResult: {
+        verificationRecords: [
+          {
+            id: 'email-bind-id',
+            type: VerificationType.EmailVerificationCode,
+            identifier: { type: SignInIdentifier.Email, value: user.primaryEmail },
+            templateType: TemplateType.BindMfa,
+            verified: true,
+          },
+        ],
+      },
+    });
+
+    const response = await requester.post('/experience/profile/mfa').send({
+      type: MfaFactor.EmailVerificationCode,
+      verificationId: 'email-bind-id',
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({ code: 'session.mfa.mfa_factor_not_enabled' });
+  });
+});
+
+describe('POST /experience/profile/mfa skip endpoints', () => {
+  it.each([
+    '/experience/profile/mfa/mfa-suggestion-skipped',
+    '/experience/profile/mfa/passkey-skipped',
+  ])('should return 403 for %s when MFA verification is required', async (path) => {
+    const response = await createMfaRequiredRequester().post(path);
+
+    expect(response.status).toBe(403);
+    expect(response.body).toMatchObject({ code: 'session.mfa.require_mfa_verification' });
+  });
 });
 
 describe('POST /experience/submit', () => {
@@ -2088,7 +2132,10 @@ describe('POST /experience/submit', () => {
 
       expect(users.updateUserById).toHaveBeenCalledWith(
         user.id,
-        expect.objectContaining(updatePatch)
+        expect.objectContaining({
+          ...updatePatch,
+          mfaVerifications: [expect.objectContaining({ type: factor })],
+        })
       );
       const adaptiveMfaResult = mockAppend.mock.calls
         .map(
@@ -2161,6 +2208,166 @@ describe('POST /experience/submit', () => {
     const response = await requester.post('/experience/submit');
 
     expect(response.status).toBe(200);
+  });
+
+  it.each([
+    {
+      name: 'registration verification record without userId',
+      recordUserId: undefined,
+    },
+    {
+      name: 'subject-bound sign-in verification record with matching userId',
+      recordUserId: mockUser.id,
+    },
+  ])(
+    'enrolls existing primary email without rewriting profile and persists MFA record ($name)',
+    async ({ recordUserId }) => {
+      const user = {
+        ...mockUser,
+        primaryEmail: 'existing@logto.dev',
+        mfaVerifications: [],
+      };
+      const { requester, users, createCredential } = createRequesterWithMocks({
+        user,
+        mfa: {
+          policy: MfaPolicy.Mandatory,
+          factors: [MfaFactor.EmailVerificationCode],
+          verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+          skipAdditionalBindingSuggestion: true,
+        },
+        interactionResult: {
+          verificationRecords: [
+            {
+              id: 'existing-email-vid',
+              type: VerificationType.EmailVerificationCode,
+              identifier: { type: SignInIdentifier.Email, value: 'EXISTING@logto.dev' },
+              templateType: TemplateType.Register,
+              verified: true,
+              ...conditional(recordUserId && { userId: recordUserId }),
+            },
+          ],
+        },
+        persistInteractionResult: true,
+        trustedDevicePolicy: { enabled: true, durationDays: 30 },
+      });
+
+      const missingMfaResponse = await requester.post('/experience/submit');
+      expect(missingMfaResponse.status).toBe(422);
+      expect(missingMfaResponse.body).toMatchObject({
+        code: 'user.missing_mfa',
+        data: {
+          availableFactors: [MfaFactor.EmailVerificationCode],
+          maskedIdentifiers: { [MfaFactor.EmailVerificationCode]: 'exis****@logto.dev' },
+        },
+      });
+
+      const bindResponse = await requester.post('/experience/profile/mfa').send({
+        type: MfaFactor.EmailVerificationCode,
+        verificationId: 'existing-email-vid',
+      });
+      expect(bindResponse.status).toBe(204);
+
+      const interactionResponse = await requester.get('/experience/interaction');
+      expect(interactionResponse.status).toBe(200);
+      expect(interactionResponse.body.mfa).not.toHaveProperty('emailVerificationCode');
+      expect(interactionResponse.body.mfa).not.toHaveProperty('phoneVerificationCode');
+
+      const optInResponse = await requester
+        .post('/experience/profile/trusted-device')
+        .send({ trusted: true });
+      expect(optInResponse.status).toBe(204);
+
+      const submitResponse = await requester.post('/experience/submit');
+      expect(submitResponse.status).toBe(200);
+
+      const updatePayload = users.updateUserById.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(updatePayload).not.toHaveProperty('primaryEmail');
+      expect(updatePayload.mfaVerifications).toEqual([
+        expect.objectContaining({ type: MfaFactor.EmailVerificationCode }),
+      ]);
+      expect(createCredential).toHaveBeenCalledWith(expect.objectContaining({ userId: user.id }));
+    }
+  );
+
+  it('allows enrolling an existing primary phone from suggest_additional_mfa after enrolling primary email in explicit mode', async () => {
+    const user = {
+      ...mockUser,
+      primaryEmail: 'existing@logto.dev',
+      primaryPhone: '16502530000',
+      mfaVerifications: [],
+    };
+    const { requester, users } = createRequesterWithMocks({
+      user,
+      mfa: {
+        policy: MfaPolicy.Mandatory,
+        factors: [MfaFactor.EmailVerificationCode, MfaFactor.PhoneVerificationCode, MfaFactor.TOTP],
+        verificationCodeEnrollment: MfaVerificationCodeEnrollment.Explicit,
+      },
+      interactionResult: {
+        verificationRecords: [
+          {
+            id: 'existing-email-vid',
+            type: VerificationType.EmailVerificationCode,
+            identifier: { type: SignInIdentifier.Email, value: 'existing@logto.dev' },
+            templateType: TemplateType.BindMfa,
+            verified: true,
+            userId: user.id,
+          },
+          {
+            id: 'existing-phone-vid',
+            type: VerificationType.PhoneVerificationCode,
+            identifier: { type: SignInIdentifier.Phone, value: '16502530000' },
+            templateType: TemplateType.BindMfa,
+            verified: true,
+            userId: user.id,
+          },
+        ],
+      },
+      persistInteractionResult: true,
+    });
+
+    const firstBindResponse = await requester.post('/experience/profile/mfa').send({
+      type: MfaFactor.EmailVerificationCode,
+      verificationId: 'existing-email-vid',
+    });
+    expect(firstBindResponse.status).toBe(204);
+
+    const suggestResponse = await requester.post('/experience/submit');
+    expect(suggestResponse.status).toBe(422);
+    expect(suggestResponse.body).toMatchObject({
+      code: 'session.mfa.suggest_additional_mfa',
+      data: {
+        availableFactors: [
+          MfaFactor.TOTP,
+          MfaFactor.PhoneVerificationCode,
+          MfaFactor.EmailVerificationCode,
+        ],
+        maskedIdentifiers: {
+          [MfaFactor.EmailVerificationCode]: 'exis****@logto.dev',
+          [MfaFactor.PhoneVerificationCode]: '****0000',
+        },
+        boundFactors: [MfaFactor.EmailVerificationCode],
+        skippable: true,
+        suggestion: true,
+      },
+    });
+
+    const secondBindResponse = await requester.post('/experience/profile/mfa').send({
+      type: MfaFactor.PhoneVerificationCode,
+      verificationId: 'existing-phone-vid',
+    });
+    expect(secondBindResponse.status).toBe(204);
+
+    const submitResponse = await requester.post('/experience/submit');
+    expect(submitResponse.status).toBe(200);
+
+    const updatePayload = users.updateUserById.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(updatePayload).not.toHaveProperty('primaryEmail');
+    expect(updatePayload).not.toHaveProperty('primaryPhone');
+    expect(updatePayload.mfaVerifications).toEqual([
+      expect.objectContaining({ type: MfaFactor.EmailVerificationCode }),
+      expect.objectContaining({ type: MfaFactor.PhoneVerificationCode }),
+    ]);
   });
 });
 

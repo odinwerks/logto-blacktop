@@ -35,7 +35,7 @@ jobs:
       - name: Setup Node and pnpm
         uses: silverhand-io/actions-node-pnpm-run-steps@v5
         with:
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
       - name: Build and package
@@ -88,7 +88,7 @@ jobs:
         with:
           logto-artifact: integration-test-${{ github.sha }}-dev-features-${{ env.DEV_FEATURES_ENABLED }}
           test-target: ${{ matrix.target }}
-          pnpm-version: 12.10.1
+          pnpm-version: 12
           node-version: ^26.0.0
 
   # Automatically rerun the workflow since the integration tests are moody

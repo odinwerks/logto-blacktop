@@ -26,18 +26,17 @@ const mfa = {
   phone_verification_code: 'Código de verificação por SMS',
   phone_verification_code_description:
     'Vincule o número de telefone para receber e verificar códigos de verificação por SMS.',
+  verification_code_enrollment: 'Verificação em 2 etapas por e-mail/SMS',
+  verification_code_enrollment_implicit:
+    'Todos os usuários com e-mail ou número de telefone verificado',
+  verification_code_enrollment_explicit: 'Somente usuários que a configuraram',
+  verification_code_enrollment_explicit_confirmation:
+    'Os códigos de verificação por e-mail e SMS contarão como verificação em 2 etapas somente para usuários que os configuraram. Usuários que não os configuraram os perdem como fator de verificação em 2 etapas, e usuários sem outro fator serão tratados como sem MFA. Usuários que ativaram a verificação em 2 etapas apenas com um e-mail ou número de telefone verão o aviso "Configuração incompleta" no Centro de contas até adicionarem um método de verificação. Tem certeza de que deseja continuar?',
+  verification_code_enrollment_implicit_confirmation:
+    'Todos os usuários com e-mail ou número de telefone verificado o usarão para a verificação em 2 etapas, incluindo usuários que não a configuraram. Tem certeza de que deseja continuar?',
   policy: 'Política',
   policy_description: 'Defina a política MFA para fluxos de login e inscrição.',
-  two_step_sign_in_policy: 'Política de verificação em duas etapas no login',
-  user_controlled: 'Os usuários podem habilitar ou desabilitar o MFA por conta própria',
-  user_controlled_tip:
-    'Os usuários podem pular a configuração do MFA na primeira vez do login ou inscrição, ou habilitar/desabilitar nas configurações da conta.',
-  mandatory: 'Os usuários sempre precisam usar o MFA no login',
-  mandatory_tip:
-    'Os usuários devem configurar o MFA na primeira vez do login ou inscrição e usá-lo em todos os logins futuros.',
   require_mfa: 'Exigir MFA',
-  require_mfa_label:
-    'Ative isso para tornar a verificação em duas etapas obrigatória para acessar seus aplicativos. Se desativado, os usuários podem decidir se desejam habilitar o MFA para si mesmos.',
   require_mfa_optional:
     'MFA opcional: permite que os usuários escolham ativar o MFA para a segurança de suas próprias contas',
   require_mfa_adaptive:
@@ -58,6 +57,9 @@ const mfa = {
     'Avisar os usuários para configurar o MFA após a organização ativar o MFA',
   prompt_at_sign_in_non_skippable:
     'Solicitar que os usuários configurem MFA na próxima tentativa de login (não pode ser ignorado)',
+  additional_factor_suggestion: 'Sugerir adicionar outro fator de MFA',
+  additional_factor_suggestion_description:
+    'Quando o único fator de MFA de um usuário for o e-mail, o número de telefone ou a passkey usada para entrar, sugerir adicionar outro fator no cadastro ou no login. Os usuários podem ignorar.',
   email_primary_method_tip:
     'O código de verificação do e-mail já é seu principal método de login. Para manter a segurança, ele não pode ser reutilizado para MFA.',
   phone_primary_method_tip:

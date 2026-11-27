@@ -67,8 +67,7 @@
                       }
                     },
                     "crossOriginOpenerPolicy": {
-                      "description": "The `Cross-Origin-Opener-Policy` header sent with the hosted sign-in page while Custom UI assets are configured. `unsafe-none` (the default) sends no header.",
-                      "x-logto-dev-feature": true
+                      "description": "The `Cross-Origin-Opener-Policy` header sent with the hosted sign-in page while Custom UI assets are configured. `unsafe-none` (the default) sends no header."
                     },
                     "passwordPolicy": {
                       "description": "Password policies to adjust the password strength requirements."
@@ -88,7 +87,15 @@
                       }
                     },
                     "mfa": {
-                      "description": "MFA settings"
+                      "description": "MFA settings",
+                      "properties": {
+                        "skipAdditionalBindingSuggestion": {
+                          "description": "Whether to skip suggesting another MFA factor to a user whose only MFA factor is the email, phone number, or passkey they can also sign in with. Defaults to `false`. Required MFA set-up is not affected."
+                        },
+                        "verificationCodeEnrollment": {
+                          "description": "Which users count as enrolled in the email and phone verification code MFA factors. `Implicit` (the default when absent): every user with a primary email or phone. `Explicit`: only users who enrolled the factor and have the primary email or phone."
+                        }
+                      }
                     },
                     "adaptiveMfa": {
                       "description": "Adaptive MFA settings."
@@ -194,8 +201,7 @@
                     }
                   },
                   "crossOriginOpenerPolicy": {
-                    "description": "The `Cross-Origin-Opener-Policy` header to send with the hosted sign-in page while Custom UI assets are configured. `unsafe-none` (the default) sends no header; other values require Bring your UI. Any other value cuts off apps that open the sign-in page in a cross-origin popup and rely on `window.opener`, and `same-origin` also cuts off cross-origin popups the Custom UI opens itself (for example, social sign-in windows), so `same-origin-allow-popups` is recommended.",
-                    "x-logto-dev-feature": true
+                    "description": "The `Cross-Origin-Opener-Policy` header to send with the hosted sign-in page while Custom UI assets are configured. `unsafe-none` (the default) sends no header; other values require Bring your UI. Any other value cuts off apps that open the sign-in page in a popup and rely on `window.opener`. Popups the Custom UI opens itself also lose `window.opener` when they navigate back to the Custom UI (for example, to a social sign-in callback), and with `same-origin` they lose it as soon as they open, so `same-origin-allow-popups` is recommended over `same-origin`."
                   },
                   "passwordPolicy": {
                     "description": "Password policies to adjust the password strength requirements."
@@ -215,7 +221,15 @@
                     }
                   },
                   "mfa": {
-                    "description": "MFA settings"
+                    "description": "MFA settings",
+                    "properties": {
+                      "skipAdditionalBindingSuggestion": {
+                        "description": "Whether to skip suggesting another MFA factor to a user whose only MFA factor is the email, phone number, or passkey they can also sign in with. Defaults to `false`. Required MFA set-up is not affected."
+                      },
+                      "verificationCodeEnrollment": {
+                        "description": "Which users count as enrolled in the email and phone verification code MFA factors. `Implicit` (the default when absent): every user with a primary email or phone. `Explicit`: only users who enrolled the factor and have the primary email or phone. New tenants start in `Explicit`; omitting this field when updating `mfa` resets it to `Implicit`."
+                      }
+                    }
                   },
                   "adaptiveMfa": {
                     "description": "Adaptive MFA settings. Only effective when developer features are enabled."
@@ -261,9 +275,12 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "crossOriginOpenerPolicy": {
-                      "description": "The `Cross-Origin-Opener-Policy` header sent with the hosted sign-in page while Custom UI assets are configured. `unsafe-none` (the default) sends no header.",
-                      "x-logto-dev-feature": true
+                    "mfa": {
+                      "properties": {
+                        "verificationCodeEnrollment": {
+                          "description": "Which users count as enrolled in the email and phone verification code MFA factors. `Implicit` (the default when absent): every user with a primary email or phone. `Explicit`: only users who enrolled the factor and have the primary email or phone."
+                        }
+                      }
                     }
                   }
                 }

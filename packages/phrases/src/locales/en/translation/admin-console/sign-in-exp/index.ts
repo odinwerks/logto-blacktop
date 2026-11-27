@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'This source expression is already listed.',
     coop_tip:
       'Isolate your custom sign-in UI from cross-origin windows. Applied only when custom UI assets are served.',
-    coop_unsafe_none: 'Not set (default)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (recommended)',
+    coop_unsafe_none: 'Not set (no header)',
     coop_warning:
-      'Apps that open the sign-in page in a cross-origin popup and rely on window.opener will stop working. same-origin also cuts off popups your custom UI opens itself, such as social sign-in windows.',
+      'Apps that open the sign-in page in a popup and rely on window.opener will stop working. Popups your custom UI opens also lose window.opener when they navigate back to your custom UI, for example on a social sign-in callback. With same-origin, they lose it as soon as they open.',
   },
   account_center: {
     recent_authentication: {
@@ -195,7 +194,6 @@ const sign_in_exp = {
       social: 'Social identities',
       password: 'Password',
       mfa: 'Multi-factor authentication',
-      mfa_description: 'Let users manage their MFA methods from the account center.',
       passkey: 'Passkey',
       username: 'Username',
       name: 'Name',
@@ -247,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'Integrate out-of-the-box security setting flows',
       single_task_flows_title: 'Integrate an out-of-the-box single task flow',
       flows_description:
-        'Combine your domain with the route to form your account setting URL (e.g., https://auth.foo.com/account/email). Optionally add `redirect=` to return users to your app after a successful update, `show_success=true` to keep the success page visible, `ui_locales=` to override the default language, or `identifier=` to pre-fill the new value on the email, phone, or username route.',
+        'Combine your domain with the route to form your account setting URL (e.g., https://auth.foo.com/account/email). Optionally add `redirect=` to return users to your app after a successful update, `show_success=true` to keep the success page visible, `ui_locales=` to override the default language, `login_hint=` to pre-fill the identifier on the sign-in page, or `identifier=` to pre-fill the new value on the email, phone, or username route.',
       single_task_flows_description:
-        'Route users straight into a specific flow (e.g., email linkage). Optionally add `redirect=` to return users to your app after a successful update, `show_success=true` to keep the success page visible, `ui_locales=` to override the default language, or `identifier=` to pre-fill the new value on the email, phone, or username route.',
+        'Route users straight into a specific flow (e.g., email linkage). Optionally add `redirect=` to return users to your app after a successful update, `show_success=true` to keep the success page visible, `ui_locales=` to override the default language, `login_hint=` to pre-fill the identifier on the sign-in page, or `identifier=` to pre-fill the new value on the email, phone, or username route.',
       tooltips: {
         email: 'Update your primary email address',
         phone: 'Update your primary phone number',

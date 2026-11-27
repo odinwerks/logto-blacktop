@@ -9,10 +9,15 @@ import {
   defaultTenantId,
   getTenantOrganizationId,
   getTenantRole,
+  isVerificationCodeMfaFactor,
+  type JitOrganizationRoleAssignment,
+  MfaFactor,
+  type MfaVerification,
   OrganizationInvitationStatus,
   SignInMode,
   TenantRole,
   type JsonObject,
+  userMfaDataGuard,
   userMfaDataKey,
   userOnboardingDataKey,
   type User,
@@ -22,10 +27,12 @@ import { generateStandardId } from '@logto/shared';
 import { condArray, conditional, conditionalArray, trySafe } from '@silverhand/essentials';
 
 import { EnvSet } from '#src/env-set/index.js';
+import RequestError from '#src/errors/RequestError/index.js';
 import { truncateMembershipDelta } from '#src/libraries/hook/utils.js';
 import { buildUserPasswordPayload } from '#src/libraries/user.utils.js';
 import { type JitOrganization } from '#src/queries/organization/email-domains.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
+import assertThat from '#src/utils/assert-that.js';
 import { buildAppInsightsTelemetry } from '#src/utils/request.js';
 import { getTenantId } from '#src/utils/tenant.js';
 
@@ -49,17 +56,33 @@ type OrganizationProvisionPayload =
   | {
       userId: string;
       organizationIds: string[];
+      organizationRoles?: JitOrganizationRoleAssignment[];
     };
 
 type ProvisioningCustomDataOptions = {
   mergeCustomData?: boolean;
 };
 
+type ProvisionMfaVerificationsOptions = {
+  /**
+   * MFA factors migrated by an Action. They are merged into the user's existing factors; a
+   * conflicting factor fails the write instead of being replaced, except that an exhausted backup
+   * code factor is replaced by a new set.
+   */
+  mfaVerifications?: MfaVerification[];
+};
+
 type CreateUserOptions = {
   checkIdentifierCollision?: boolean;
-} & ProvisioningCustomDataOptions;
+} & ProvisioningCustomDataOptions &
+  ProvisionMfaVerificationsOptions;
 
-type UpdateUserOptions = ProvisioningCustomDataOptions;
+type UpdateUserOptions = ProvisioningCustomDataOptions & ProvisionMfaVerificationsOptions;
+
+type MfaUpdate = {
+  mfaVerifications: MfaVerification[];
+  logtoConfig: JsonObject;
+};
 
 const mergeCreateUserCustomData = (
   existingCustomData: JsonObject | undefined,
@@ -89,6 +112,127 @@ const mergeUpdateUserCustomData = (
       }
     : undefined;
 
+/**
+ * Mark MFA as enabled for a user who is receiving migrated factors.
+ *
+ * New users are inserted with MFA disabled, so the sign-in MFA gate would skip the migrated
+ * factors. An explicit `skipMfaOnSignIn` set by the user or an admin is preserved, as are other MFA
+ * preferences.
+ */
+const enableMfaInLogtoConfig = (logtoConfig: JsonObject): JsonObject => {
+  const mfaData = userMfaDataGuard.safeParse(logtoConfig[userMfaDataKey]);
+
+  return {
+    ...logtoConfig,
+    [userMfaDataKey]: {
+      ...(mfaData.success ? mfaData.data : {}),
+      enabled: true,
+    },
+  };
+};
+
+const isSameMfaFactor = (current: MfaVerification, migrated: MfaVerification) =>
+  (current.type === MfaFactor.TOTP &&
+    migrated.type === MfaFactor.TOTP &&
+    current.key === migrated.key) ||
+  (current.type === MfaFactor.WebAuthn &&
+    migrated.type === MfaFactor.WebAuthn &&
+    current.credentialId === migrated.credentialId &&
+    current.publicKey === migrated.publicKey) ||
+  // Existing codes keep their used state, so re-sending used codes cannot make them valid again.
+  (current.type === MfaFactor.BackupCode &&
+    migrated.type === MfaFactor.BackupCode &&
+    migrated.codes.every(({ code }) => current.codes.some((existing) => existing.code === code)));
+
+/**
+ * Merge migrated MFA factors into the user's existing factors.
+ *
+ * Conflicting factors fail instead of being overwritten, matching the Management API rules: one
+ * TOTP factor, one backup code factor with unused codes, and backup codes only alongside another
+ * factor. An exhausted backup code factor is replaced by a new set. WebAuthn credentials must be
+ * unique, including within the migrated set. A migrated factor identical to an existing one is
+ * skipped, so a user who already has it is not locked out of every later sign-in. Backup codes are
+ * identical when every migrated code is already in the user's set, used or not.
+ */
+const mergeMfaVerifications = (
+  existing: readonly MfaVerification[],
+  migrated: readonly MfaVerification[]
+): MfaVerification[] => {
+  const incoming = migrated.filter(
+    (verification) => !existing.some((current) => isSameMfaFactor(current, verification))
+  );
+  const incomingTotp = incoming.filter(({ type }) => type === MfaFactor.TOTP);
+  const incomingBackupCode = incoming.filter(({ type }) => type === MfaFactor.BackupCode);
+
+  assertThat(
+    incomingTotp.length <= 1 &&
+      (incomingTotp.length === 0 || existing.every(({ type }) => type !== MfaFactor.TOTP)),
+    new RequestError({ code: 'user.totp_already_in_use', status: 422 })
+  );
+
+  // An exhausted backup code factor may be followed by a new set, as in the Management API.
+  assertThat(
+    incomingBackupCode.length <= 1 &&
+      (incomingBackupCode.length === 0 ||
+        existing.every(
+          (verification) =>
+            verification.type !== MfaFactor.BackupCode ||
+            verification.codes.every(({ usedAt }) => usedAt)
+        )),
+    new RequestError({ code: 'user.backup_code_already_in_use', status: 422 })
+  );
+
+  const isNonBackupCodeAuthenticator = ({ type }: MfaVerification) =>
+    type !== MfaFactor.BackupCode && !isVerificationCodeMfaFactor(type);
+
+  assertThat(
+    incomingBackupCode.length === 0 ||
+      existing.some((verification) => isNonBackupCodeAuthenticator(verification)) ||
+      incoming.some((verification) => isNonBackupCodeAuthenticator(verification)),
+    new RequestError({ code: 'session.mfa.backup_code_can_not_be_alone', status: 422 })
+  );
+
+  // Backup code verification reads the first backup-code factor, so a replacement set must
+  // replace the exhausted factor instead of being shadowed by it.
+  const existingForMerge =
+    incomingBackupCode.length > 0
+      ? existing.filter(({ type }) => type !== MfaFactor.BackupCode)
+      : existing;
+
+  const credentialIds = new Set(
+    existing.flatMap((verification) =>
+      verification.type === MfaFactor.WebAuthn ? [verification.credentialId] : []
+    )
+  );
+
+  for (const verification of incoming) {
+    if (verification.type !== MfaFactor.WebAuthn) {
+      continue;
+    }
+
+    assertThat(
+      !credentialIds.has(verification.credentialId),
+      new RequestError({ code: 'session.mfa.bind_mfa_existed', status: 422 })
+    );
+    credentialIds.add(verification.credentialId);
+  }
+
+  return [...existingForMerge, ...incoming];
+};
+
+const buildCreateUserMfaPayload = (
+  mfaVerifications: MfaVerification[] | undefined
+): { logtoConfig: JsonObject; mfaVerifications?: MfaVerification[] } => {
+  if (!mfaVerifications || mfaVerifications.length === 0) {
+    return { logtoConfig: { [userMfaDataKey]: { enabled: false } } };
+  }
+
+  return {
+    logtoConfig: { [userMfaDataKey]: { enabled: true } },
+    mfaVerifications: mergeMfaVerifications([], mfaVerifications),
+  };
+};
+
 export class ProvisionLibrary {
   constructor(
     private readonly tenantContext: TenantContext,
@@ -106,6 +250,7 @@ export class ProvisionLibrary {
     {
       checkIdentifierCollision: shouldCheckIdentifierCollision = false,
       mergeCustomData: shouldMergeCustomData = false,
+      mfaVerifications,
     }: CreateUserOptions = {}
   ) {
     const {
@@ -121,6 +266,7 @@ export class ProvisionLibrary {
       enterpriseSsoIdentity,
       syncedEnterpriseSsoIdentity,
       jitOrganizationIds,
+      jitOrganizationRoles,
       socialConnectorTokenSetSecret,
       enterpriseSsoConnectorTokenSetSecret,
       passwordEncrypted,
@@ -141,6 +287,8 @@ export class ProvisionLibrary {
     const customDataForInsert = shouldMergeCustomData
       ? mergeCreateUserCustomData(customData, profile.customData)
       : customData;
+    await this.assertWebAuthnCredentialsUnbound(mfaVerifications);
+    const mfaPayload = buildCreateUserMfaPayload(mfaVerifications);
 
     const [user] = await insertUser(
       {
@@ -156,9 +304,7 @@ export class ProvisionLibrary {
         ),
         ...conditional(socialIdentity && { identities: toUserSocialIdentityData(socialIdentity) }),
         ...conditional(customDataForInsert && { customData: customDataForInsert }),
-        logtoConfig: {
-          [userMfaDataKey]: { enabled: false },
-        },
+        ...mfaPayload,
       },
       { roleNames: initialUserRoles, isInteractive: true }
     );
@@ -201,7 +347,7 @@ export class ProvisionLibrary {
   async updateUser(
     userId: string,
     provisioningProfile: InteractionUserProvisioningProfile,
-    { mergeCustomData: shouldMergeCustomData = false }: UpdateUserOptions = {}
+    { mergeCustomData: shouldMergeCustomData = false, mfaVerifications }: UpdateUserOptions = {}
   ) {
     const { queries, libraries } = this.tenantContext;
 
@@ -223,12 +369,15 @@ export class ProvisionLibrary {
       customDataForUpdate,
       existingUser
     );
+    const mfaUpdate = await this.resolveMfaUpdate(userId, mfaVerifications, existingUser);
     const updatePayload = this.buildUpdateUserPayload({
       updateProfile,
       profileForUpdate,
       customDataForUpdate,
       passwordEncrypted,
       passwordEncryptionMethod,
+      mfaVerifications: mfaUpdate?.mfaVerifications,
+      logtoConfig: mfaUpdate?.logtoConfig,
     });
 
     if (Object.keys(updatePayload).length === 0) {
@@ -283,14 +432,19 @@ export class ProvisionLibrary {
   /**
    * Provision the user with JIT organizations based on the email domain.
    */
-  private async provisionJitOrganizationByEmailDomain(userId: string, email: string) {
+  private async provisionJitOrganizationByEmailDomain(
+    userId: string,
+    email: string,
+    excludedOrganizationIds: readonly string[] = []
+  ) {
     const {
       libraries: { users: usersLibraries },
     } = this.tenantContext;
 
     const provisionedOrganizations = await usersLibraries.provisionOrganizationsByEmailDomain(
       userId,
-      email
+      email,
+      excludedOrganizationIds
     );
 
     this.appendMembershipUpdatedHooks(userId, provisionedOrganizations);
@@ -335,12 +489,54 @@ export class ProvisionLibrary {
     };
   }
 
+  private async resolveMfaUpdate(
+    userId: string,
+    mfaVerifications: MfaVerification[] | undefined,
+    existingUser?: User
+  ): Promise<MfaUpdate | undefined> {
+    if (!mfaVerifications || mfaVerifications.length === 0) {
+      return;
+    }
+
+    await this.assertWebAuthnCredentialsUnbound(mfaVerifications, userId);
+    const user = existingUser ?? (await this.tenantContext.queries.users.findUserById(userId));
+
+    return {
+      mfaVerifications: mergeMfaVerifications(user.mfaVerifications, mfaVerifications),
+      logtoConfig: enableMfaInLogtoConfig(user.logtoConfig),
+    };
+  }
+
+  /**
+   * Passkey sign-in resolves a credential to a single user, so a migrated WebAuthn credential that
+   * already belongs to another user would let either user sign in as the other.
+   */
+  private async assertWebAuthnCredentialsUnbound(
+    mfaVerifications: MfaVerification[] | undefined,
+    userId?: string
+  ) {
+    const { findUserByWebAuthnCredential } = this.tenantContext.queries.users;
+    const credentialIds = (mfaVerifications ?? []).flatMap((verification) =>
+      verification.type === MfaFactor.WebAuthn ? [verification.credentialId] : []
+    );
+    const owners = await Promise.all(
+      credentialIds.map(async (credentialId) => findUserByWebAuthnCredential(credentialId))
+    );
+
+    assertThat(
+      owners.every((owner) => !owner || owner.id === userId),
+      new RequestError({ code: 'session.mfa.bind_mfa_existed', status: 422 })
+    );
+  }
+
   private buildUpdateUserPayload({
     updateProfile,
     profileForUpdate,
     customDataForUpdate,
     passwordEncrypted,
     passwordEncryptionMethod,
+    mfaVerifications,
+    logtoConfig,
   }: {
     updateProfile: Omit<
       InteractionUserProvisioningProfile,
@@ -350,6 +546,8 @@ export class ProvisionLibrary {
     customDataForUpdate: JsonObject | undefined;
     passwordEncrypted: InteractionUserProvisioningProfile['passwordEncrypted'];
     passwordEncryptionMethod: InteractionUserProvisioningProfile['passwordEncryptionMethod'];
+    mfaVerifications: MfaVerification[] | undefined;
+    logtoConfig: JsonObject | undefined;
   }) {
     return {
       ...updateProfile,
@@ -363,6 +561,8 @@ export class ProvisionLibrary {
             passwordEncryptionMethod,
           })
       ),
+      ...conditional(mfaVerifications !== undefined && { mfaVerifications }),
+      ...conditional(logtoConfig !== undefined && { logtoConfig }),
     };
   }
 
@@ -480,13 +680,19 @@ export class ProvisionLibrary {
    */
   private async provisionNewUserJitOrganizations(
     userId: string,
-    { primaryEmail, enterpriseSsoIdentity, jitOrganizationIds }: InteractionProfile
+    {
+      primaryEmail,
+      enterpriseSsoIdentity,
+      jitOrganizationIds,
+      jitOrganizationRoles,
+    }: InteractionProfile
   ) {
     const extraJitOrganizations = condArray(
       jitOrganizationIds &&
         (await this.provisionJitOrganization({
           userId,
           organizationIds: jitOrganizationIds,
+          organizationRoles: jitOrganizationRoles,
         }))
     );
     if (enterpriseSsoIdentity) {
@@ -501,7 +707,13 @@ export class ProvisionLibrary {
     if (primaryEmail) {
       return [
         ...extraJitOrganizations,
-        ...(await this.provisionJitOrganizationByEmailDomain(userId, primaryEmail)),
+        ...(await this.provisionJitOrganizationByEmailDomain(
+          userId,
+          primaryEmail,
+          // The one-time token roles replace the default JIT roles of their organizations, so
+          // don't let email-domain JIT add the default roles back.
+          jitOrganizationRoles?.map(({ organizationId }) => organizationId)
+        )),
       ];
     }
   }

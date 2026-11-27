@@ -1,7 +1,8 @@
+/* eslint-disable max-lines -- Legacy interaction MFA verification scenarios share the same suite. */
 import crypto from 'node:crypto';
 
 import { PasswordPolicyChecker } from '@logto/core-kit';
-import { InteractionEvent, MfaFactor, MfaPolicy } from '@logto/schemas';
+import { InteractionEvent, MfaFactor, MfaPolicy, userMfaDataKey } from '@logto/schemas';
 import { createMockUtils } from '@logto/shared/esm';
 import type { Provider } from 'oidc-provider';
 
@@ -370,6 +371,27 @@ describe('verifyMfa', () => {
     ).rejects.toThrowError();
   });
 
+  it('should pass without verifiedMfa if user skips MFA on sign-in', async () => {
+    findUserById.mockResolvedValueOnce({
+      ...mockUserWithMfaVerifications,
+      logtoConfig: { [userMfaDataKey]: { skipMfaOnSignIn: true } },
+    });
+    await expect(verifyMfa(baseCtx, tenantContext, signInInteraction)).resolves.not.toThrow();
+  });
+
+  it('should reject without verifiedMfa if MFA is required for the user who skips it', async () => {
+    findUserById.mockResolvedValueOnce({
+      ...mockUserWithMfaVerifications,
+      logtoConfig: { [userMfaDataKey]: { skipMfaOnSignIn: true, required: true } },
+    });
+    await expect(verifyMfa(baseCtx, tenantContext, signInInteraction)).rejects.toMatchError(
+      new RequestError(
+        { code: 'session.mfa.require_mfa_verification', status: 403 },
+        { availableFactors: [MfaFactor.TOTP] }
+      )
+    );
+  });
+
   it('should reject and sort availableFactors', async () => {
     findUserById.mockResolvedValueOnce({
       ...mockUser,
@@ -405,4 +427,35 @@ describe('verifyMfa', () => {
       )
     );
   });
+
+  it('ignores stored email/phone verification code MFA records', async () => {
+    findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      mfaVerifications: [
+        {
+          id: 'email-mfa',
+          type: MfaFactor.EmailVerificationCode,
+          createdAt: '2025-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const emailEnabledCtx = {
+      ...baseCtx,
+      signInExperience: {
+        ...mockSignInExperience,
+        mfa: {
+          factors: [MfaFactor.EmailVerificationCode],
+          policy: MfaPolicy.PromptAtSignInAndSignUp,
+        },
+      },
+    };
+
+    await expect(
+      verifyMfa(emailEnabledCtx, tenantContext, {
+        ...signInInteraction,
+        verifiedMfa: undefined,
+      })
+    ).resolves.not.toThrow();
+  });
 });
+/* eslint-enable max-lines */

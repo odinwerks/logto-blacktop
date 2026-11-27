@@ -18,16 +18,16 @@ const mfa = {
   email_verification_code_description: '連接郵件地址以接收和驗證驗證碼。',
   phone_verification_code: 'SMS 驗證碼',
   phone_verification_code_description: '連接手機號碼以接收和驗證 SMS 驗證碼。',
+  verification_code_enrollment: '郵件/SMS 兩步驟驗證',
+  verification_code_enrollment_implicit: '所有擁有已驗證電子郵件或電話號碼的使用者',
+  verification_code_enrollment_explicit: '僅限已設定的使用者',
+  verification_code_enrollment_explicit_confirmation:
+    '郵件和 SMS 驗證碼將只對已設定的使用者計為兩步驟驗證。未設定的使用者將失去這個兩步驟驗證因素，沒有其他因素的使用者將被視為未啟用 MFA。之前僅憑電子郵件或手機號碼開啟兩步驟驗證的使用者，在新增驗證方式之前，會在帳戶中心看到「設定未完成」的提示。確定要繼續嗎？',
+  verification_code_enrollment_implicit_confirmation:
+    '所有擁有已驗證電子郵件或電話號碼的使用者都會用它進行兩步驟驗證，包括未設定的使用者。確定要繼續嗎？',
   policy: '策略',
   policy_description: '設置登錄和註冊流程的 MFA 策略。',
-  two_step_sign_in_policy: '登錄時的雙步驗證策略',
-  user_controlled: '用戶可以自行啟用或禁用 MFA',
-  user_controlled_tip: '用戶可以在首次登錄或註冊時跳過 MFA 設置，或在帳戶設置中啟用/禁用它。',
-  mandatory: '用戶總是需要在登錄時使用 MFA',
-  mandatory_tip: '用戶必須在首次登錄或註冊時設置 MFA，並在以後的所有登錄中使用它。',
   require_mfa: '需要 MFA',
-  require_mfa_label:
-    '啟用此功能可使雙步驗證成為訪問你的應用的必須步驟。如果禁用，用戶可以自行決定是否啟用 MFA。',
   require_mfa_optional: '可選 MFA：允許用戶自行選擇是否為其帳號啟用 MFA',
   require_mfa_adaptive: '自適應 MFA：僅在登入看似有風險時（例如新國家/長期未活動）才要求 MFA',
   require_mfa_mandatory: '強制 MFA：要求所有用戶在每次登入時完成 MFA',
@@ -39,6 +39,9 @@ const mfa = {
   prompt_only_at_sign_in_mandatory: '在註冊後的下一次登錄嘗試時要求用戶設置 MFA（不可跳過）',
   set_up_organization_required_mfa_prompt: '組織啟用 MFA 後的用戶 MFA 設置提示',
   prompt_at_sign_in_non_skippable: '在用戶的下次登錄時要求設置 MFA（不可跳過）',
+  additional_factor_suggestion: '建議新增其他 MFA 因素',
+  additional_factor_suggestion_description:
+    '當使用者唯一的 MFA 因素是其用於登入的電子郵件、手機號碼或通行密鑰時，在註冊或登入時建議新增另一個因素。使用者可以略過。',
   email_primary_method_tip: '郵件驗證碼已經是你的主要登錄方式。為了維持安全性，不能重複用作 MFA。',
   phone_primary_method_tip: 'SMS 驗證碼已經是你的主要登錄方式。為了維持安全性，不能重複用作 MFA。',
   no_email_connector_warning:

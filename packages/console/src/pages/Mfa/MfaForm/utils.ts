@@ -3,6 +3,7 @@ import {
   defaultTrustedDevicePolicy,
   MfaFactor,
   MfaPolicy,
+  MfaVerificationCodeEnrollment,
   type TrustedDevicePolicy,
 } from '@logto/schemas';
 import { conditional } from '@silverhand/essentials';
@@ -77,7 +78,13 @@ export const normalizeSetUpPrompt = (policy: MfaPolicy, adaptiveMfaEnabled: bool
 };
 
 export const convertMfaConfigToForm = (
-  { policy, factors, organizationRequiredMfaPolicy }: MfaConfig,
+  {
+    policy,
+    factors,
+    organizationRequiredMfaPolicy,
+    skipAdditionalBindingSuggestion,
+    verificationCodeEnrollment,
+  }: MfaConfig,
   adaptiveMfa?: AdaptiveMfa,
   trustedDevice?: TrustedDevicePolicy
 ): MfaConfigForm => ({
@@ -88,7 +95,9 @@ export const convertMfaConfigToForm = (
   backupCodeEnabled: factors.includes(MfaFactor.BackupCode),
   emailVerificationCodeEnabled: factors.includes(MfaFactor.EmailVerificationCode),
   phoneVerificationCodeEnabled: factors.includes(MfaFactor.PhoneVerificationCode),
+  verificationCodeEnrollment: verificationCodeEnrollment ?? MfaVerificationCodeEnrollment.Implicit,
   organizationRequiredMfaPolicy,
+  additionalBindingSuggestionEnabled: !skipAdditionalBindingSuggestion,
   adaptiveMfaEnabled: Boolean(adaptiveMfa?.enabled),
   trustedDeviceEnabled: trustedDevice?.enabled ?? defaultTrustedDevicePolicy.enabled,
   trustedDeviceDurationDays: trustedDevice?.durationDays ?? defaultTrustedDevicePolicy.durationDays,
@@ -104,7 +113,9 @@ export const convertMfaFormToConfig = (mfaConfigForm: MfaConfigForm): MfaConfig 
     backupCodeEnabled,
     emailVerificationCodeEnabled,
     phoneVerificationCodeEnabled,
+    verificationCodeEnrollment,
     organizationRequiredMfaPolicy,
+    additionalBindingSuggestionEnabled,
   } = mfaConfigForm;
 
   const factors = [
@@ -125,6 +136,15 @@ export const convertMfaFormToConfig = (mfaConfigForm: MfaConfigForm): MfaConfig 
       : normalizeSetUpPrompt(setUpPrompt, adaptiveMfaEnabled),
     factors,
     ...conditional(shouldIncludeOrganizationRequiredMfaPolicy && { organizationRequiredMfaPolicy }),
+    ...conditional(
+      !additionalBindingSuggestionEnabled && { skipAdditionalBindingSuggestion: true }
+    ),
+    // Absent means implicit
+    ...conditional(
+      verificationCodeEnrollment === MfaVerificationCodeEnrollment.Explicit && {
+        verificationCodeEnrollment,
+      }
+    ),
   };
 };
 

@@ -20,8 +20,12 @@ export const numberAndAlphabetRegEx = /^[\dA-Za-z]+$/;
  * Used when creating tenants with custom IDs in private cloud regions.
  */
 
-/** Maximum length for custom tenant ID */
-export const customTenantIdMaxLength = 21;
+/**
+ * Maximum length for custom tenant ID. Set to 36 so a canonical UUID fits. Cloud derives admin
+ * tenant IDs such as `m-<tenantId>` and `t-<tenantId>` from it, which then reach 38 characters —
+ * within the 64-character ID columns.
+ */
+export const customTenantIdMaxLength = 36;
 
 /** Pattern for custom tenant ID: lowercase letters, numbers, and hyphens only */
 export const customTenantIdRegEx = /^[\da-z-]+$/;

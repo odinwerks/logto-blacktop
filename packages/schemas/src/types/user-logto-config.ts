@@ -28,10 +28,10 @@ export const userMfaDataGuard = z.object({
    */
   skipped: z.boolean().optional(),
   /**
-   * Whether the user is required to set up MFA and cannot skip the binding flow
+   * Whether the user is required to set up MFA and cannot skip the binding flow.
    *
-   * This is an admin-managed requirement. It only affects MFA binding and does not force MFA
-   * verification on sign-in; use `skipMfaOnSignIn` for the latter.
+   * This is an admin-managed requirement. When adaptive MFA is disabled, it also forces MFA
+   * verification on sign-in by making `skipMfaOnSignIn` and `enabled: false` ineffective.
    */
   required: z.boolean().optional(),
   /**
@@ -71,6 +71,11 @@ export type UserPasskeySignInData = z.infer<typeof userPasskeySignInDataGuard>;
 export const userMfaSettingsResponseGuard = z.object({
   skipMfaOnSignIn: z.boolean(),
   enabled: z.boolean().optional(),
+  /**
+   * Whether MFA verification on sign-in is required for the user by the MFA policy, a per-user
+   * requirement, or an organization, so `skipMfaOnSignIn` and `enabled` cannot turn it off.
+   */
+  required: z.boolean(),
 });
 
 export type UserMfaSettingsResponse = z.infer<typeof userMfaSettingsResponseGuard>;

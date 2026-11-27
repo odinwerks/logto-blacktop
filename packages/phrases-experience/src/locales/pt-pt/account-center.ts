@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- Locale catalog mirrors the complete Account Center phrase schema. */
 const account_center = {
   home: {
     title: 'Página não encontrada',
@@ -69,7 +70,6 @@ const account_center = {
     passkeys_count_other: '{{count}} passkeys',
     backup_codes_count_one: '{{count}} código restante',
     backup_codes_count_other: '{{count}} códigos restantes',
-    view: 'Ver',
     manage: 'Gerir',
     turn_on_2_step_verification_description:
       'Adicione uma camada extra de segurança. Será solicitada uma segunda etapa de verificação ao iniciar sessão.',
@@ -104,6 +104,12 @@ const account_center = {
     email_removed: 'Endereço de e-mail removido com sucesso.',
     phone_removed: 'Número de telefone removido com sucesso.',
     username_removed: 'Nome de utilizador removido com sucesso.',
+    remove_email_verification_code_confirmation_title: 'Remover código de verificação por e-mail',
+    remove_email_verification_code_confirmation_description:
+      'Deixará de receber códigos de verificação em dois passos neste endereço de e-mail. O endereço de e-mail mantém-se na sua conta.',
+    remove_phone_verification_code_confirmation_title: 'Remover código de verificação por telefone',
+    remove_phone_verification_code_confirmation_description:
+      'Deixará de receber códigos de verificação em dois passos neste número de telefone. O número de telefone mantém-se na sua conta.',
     trusted_devices: {
       title: 'Dispositivos fidedignos de MFA',
       current_device: 'Dispositivo atual',
@@ -298,3 +304,4 @@ const account_center = {
 };
 
 export default Object.freeze(account_center);
+/* eslint-enable max-lines */

@@ -59,13 +59,12 @@ const account_center = {
     authenticator_app: '身份驗證器應用程式',
     passkeys: '通行密鑰',
     backup_codes: '備用碼',
-    email_verification_code: '電子郵件驗證碼',
+    email_verification_code: '電郵驗證碼',
     phone_verification_code: '電話驗證碼',
     passkeys_count_one: '{{count}} 個通行密鑰',
     passkeys_count_other: '{{count}} 個通行密鑰',
     backup_codes_count_one: '{{count}} 個備用碼',
     backup_codes_count_other: '{{count}} 個備用碼',
-    view: '檢視',
     manage: '管理',
     turn_on_2_step_verification_description: '增加額外的安全保護。登入時將要求進行第二步驗證。',
     two_step_verification_incomplete_description: '兩步驗證已開啟，但尚未生效。',
@@ -93,6 +92,12 @@ const account_center = {
     email_removed: '電郵地址已成功移除。',
     phone_removed: '電話號碼已成功移除。',
     username_removed: '用戶名已成功移除。',
+    remove_email_verification_code_confirmation_title: '移除電郵驗證碼',
+    remove_email_verification_code_confirmation_description:
+      '你將不再透過此電郵地址接收兩步驟驗證碼。該電郵地址仍會保留在你的帳戶中。',
+    remove_phone_verification_code_confirmation_title: '移除電話驗證碼',
+    remove_phone_verification_code_confirmation_description:
+      '你將不再透過此電話號碼接收兩步驟驗證碼。該電話號碼仍會保留在你的帳戶中。',
     trusted_devices: {
       title: 'MFA 受信任裝置',
       current_device: '目前裝置',

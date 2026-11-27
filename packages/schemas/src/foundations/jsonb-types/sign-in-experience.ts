@@ -213,6 +213,14 @@ export enum OrganizationRequiredMfaPolicy {
   Mandatory = 'Mandatory',
 }
 
+/** Which users count as enrolled in the email and phone verification code MFA factors. */
+export enum MfaVerificationCodeEnrollment {
+  /** Every user with a primary email / phone, i.e. the behavior before enrollment was stored. */
+  Implicit = 'Implicit',
+  /** Only users with a stored email / phone MFA verification record and the primary identifier. */
+  Explicit = 'Explicit',
+}
+
 export type Mfa = {
   /** Enabled MFA factors */
   factors: MfaFactor[];
@@ -235,12 +243,32 @@ export type Mfa = {
    * when request for an organization access_token if the user has not set up MFA.
    */
   organizationRequiredMfaPolicy?: OrganizationRequiredMfaPolicy;
+  /**
+   * If the suggestion to add another MFA factor should be skipped.
+   *
+   * @remarks
+   * By default, a user whose only MFA factor is the email, phone number, or passkey they can also
+   * sign in with is suggested to add another factor during sign-up or sign-in.
+   *
+   * Setting this to `true` will bypass that suggestion. Required MFA set-up is not affected.
+   */
+  skipAdditionalBindingSuggestion?: boolean;
+  /**
+   * Which users count as enrolled in the email and phone verification code factors.
+   *
+   * @remarks
+   * Absent means {@link MfaVerificationCodeEnrollment.Implicit}, so existing sign-in experiences
+   * keep their behavior.
+   */
+  verificationCodeEnrollment?: MfaVerificationCodeEnrollment;
 };
 
 export const mfaGuard = z.object({
   factors: mfaFactorsGuard,
   policy: z.nativeEnum(MfaPolicy),
   organizationRequiredMfaPolicy: z.nativeEnum(OrganizationRequiredMfaPolicy).optional(),
+  skipAdditionalBindingSuggestion: z.boolean().optional(),
+  verificationCodeEnrollment: z.nativeEnum(MfaVerificationCodeEnrollment).optional(),
 }) satisfies ToZodObject<Mfa>;
 
 /**

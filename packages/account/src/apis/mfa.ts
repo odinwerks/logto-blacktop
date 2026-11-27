@@ -51,15 +51,6 @@ export const getBackupCodesList = async (accessToken: string): Promise<BackupCod
     .json<BackupCodesListResponse>();
 };
 
-export const addTotpMfa = async (
-  accessToken: string,
-  payload: { secret: string; code?: string }
-) => {
-  await createAuthenticatedKy(accessToken).post('/api/my-account/mfa-verifications', {
-    json: { type: MfaFactor.TOTP, ...payload },
-  });
-};
-
 export const createOrReplaceTotpMfa = async (
   accessToken: string,
   payload: { secret: string; code: string }
@@ -72,6 +63,15 @@ export const createOrReplaceTotpMfa = async (
 export const addBackupCodeMfa = async (accessToken: string, payload: { codes: string[] }) => {
   await createAuthenticatedKy(accessToken).post('/api/my-account/mfa-verifications', {
     json: { type: MfaFactor.BackupCode, ...payload },
+  });
+};
+
+export const addVerificationCodeMfa = async (
+  accessToken: string,
+  type: MfaFactor.EmailVerificationCode | MfaFactor.PhoneVerificationCode
+) => {
+  await createAuthenticatedKy(accessToken).post('/api/my-account/mfa-verifications', {
+    json: { type },
   });
 };
 

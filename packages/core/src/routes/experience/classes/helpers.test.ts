@@ -1,74 +1,10 @@
-import {
-  InteractionEvent,
-  MfaFactor,
-  MfaPolicy,
-  type Mfa,
-  type User,
-  userMfaDataKey,
-} from '@logto/schemas';
+import { InteractionEvent, MfaFactor, userMfaDataKey, type User } from '@logto/schemas';
 
 import {
-  mockUser,
-  mockUserBackupCodeMfaVerification,
-  mockUserTotpMfaVerification,
-  mockUserWebAuthnMfaVerification,
-} from '#src/__mocks__/user.js';
-
-import {
-  getAllUserEnabledMfaVerifications,
-  getProfileMfaFactors,
+  mergeUserMfaVerifications,
   parseMfaPropertiesToUserConfig,
   sortMfaFactors,
 } from './helpers.js';
-
-describe('getProfileMfaFactors', () => {
-  it('returns email and phone factors based on sign-in experience settings and profile', () => {
-    const mfaSettings: Mfa = {
-      factors: [MfaFactor.EmailVerificationCode, MfaFactor.PhoneVerificationCode],
-      policy: MfaPolicy.PromptAtSignInAndSignUp,
-    };
-
-    expect(
-      getProfileMfaFactors(mfaSettings, {
-        primaryEmail: 'foo@example.com',
-        primaryPhone: '+123456789',
-      })
-    ).toEqual([MfaFactor.PhoneVerificationCode, MfaFactor.EmailVerificationCode]);
-  });
-});
-
-describe('getAllUserEnabledMfaVerifications', () => {
-  it('puts WebAuthn first when available', () => {
-    const mfaSettings: Mfa = {
-      factors: [MfaFactor.TOTP, MfaFactor.WebAuthn, MfaFactor.BackupCode],
-      policy: MfaPolicy.PromptAtSignInAndSignUp,
-    };
-
-    const user: User = {
-      ...mockUser,
-      mfaVerifications: [
-        {
-          ...mockUserWebAuthnMfaVerification,
-          lastUsedAt: new Date('2023-01-01').toISOString(),
-        },
-        {
-          ...mockUserBackupCodeMfaVerification,
-          // Ensure there is at least one unused code
-          codes: [{ code: 'A' }, { code: 'B', usedAt: undefined }],
-          lastUsedAt: new Date('2025-01-01').toISOString(),
-        },
-        {
-          ...mockUserTotpMfaVerification,
-          lastUsedAt: new Date('2024-01-01').toISOString(),
-        },
-      ],
-    };
-
-    const result = getAllUserEnabledMfaVerifications(mfaSettings, user);
-
-    expect(result).toEqual([MfaFactor.WebAuthn, MfaFactor.TOTP, MfaFactor.BackupCode]);
-  });
-});
 
 describe('sortMfaFactors', () => {
   it('sorts factors by priority order', () => {
@@ -130,5 +66,53 @@ describe('parseMfaPropertiesToUserConfig', () => {
         additionalBindingSuggestionSkipped: true,
       },
     });
+  });
+});
+
+describe('mergeUserMfaVerifications', () => {
+  it('replaces existing backup code, email, and phone records while preserving others', () => {
+    const existingVerifications: User['mfaVerifications'] = [
+      {
+        id: 'totp-1',
+        type: MfaFactor.TOTP,
+        key: 'secret',
+        createdAt: '2025-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'backup-1',
+        type: MfaFactor.BackupCode,
+        codes: [{ code: 'old' }],
+        createdAt: '2025-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'email-1',
+        type: MfaFactor.EmailVerificationCode,
+        createdAt: '2025-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'phone-1',
+        type: MfaFactor.PhoneVerificationCode,
+        createdAt: '2025-01-01T00:00:00.000Z',
+      },
+    ];
+    const newVerifications: User['mfaVerifications'] = [
+      {
+        id: 'email-2',
+        type: MfaFactor.EmailVerificationCode,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'backup-2',
+        type: MfaFactor.BackupCode,
+        codes: [{ code: 'new' }],
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+
+    expect(mergeUserMfaVerifications(existingVerifications, newVerifications)).toEqual([
+      existingVerifications[0],
+      existingVerifications[3],
+      ...newVerifications,
+    ]);
   });
 });

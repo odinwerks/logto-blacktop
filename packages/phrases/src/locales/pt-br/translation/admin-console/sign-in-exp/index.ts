@@ -111,10 +111,9 @@ const sign_in_exp = {
     csp_source_duplicate_error: 'Esta expressão de origem já está listada.',
     coop_tip:
       'Isole sua interface de login personalizada de janelas de outras origens. Aplicado somente quando os ativos de UI personalizados são servidos.',
-    coop_unsafe_none: 'Não definido (padrão)',
-    coop_same_origin_allow_popups: 'same-origin-allow-popups (recomendado)',
+    coop_unsafe_none: 'Não definido (sem cabeçalho)',
     coop_warning:
-      'Apps que abrem a página de login em um pop-up de outra origem e dependem de window.opener deixarão de funcionar. same-origin também corta os pop-ups que a própria UI personalizada abre, como janelas de login social.',
+      'Apps que abrem a página de login em um pop-up e dependem de window.opener deixarão de funcionar. Os pop-ups que a UI personalizada abre também perdem window.opener quando voltam para a UI personalizada, por exemplo no callback de login social. Com same-origin, eles o perdem assim que abrem.',
   },
   account_center: {
     recent_authentication: {
@@ -194,8 +193,6 @@ const sign_in_exp = {
       social: 'Identidades sociais',
       password: 'Senha',
       mfa: 'Autenticação multifator',
-      mfa_description:
-        'Permita que os usuários gerenciem seus métodos de MFA a partir do centro de conta.',
       passkey: 'Passkey',
       username: 'Nome de usuário',
       name: 'Nome',
@@ -248,9 +245,9 @@ const sign_in_exp = {
       flows_title: 'Integrar fluxos de configuração de segurança prontos para uso',
       single_task_flows_title: 'Integre um fluxo de tarefa única pronto para uso',
       flows_description:
-        'Combine seu domínio com a rota para formar o URL de configurações da conta (por exemplo, https://auth.foo.com/account/email). Opcionalmente, adicione `redirect=` para retornar os usuários ao seu aplicativo após uma atualização bem-sucedida, `show_success=true` para manter a página de sucesso visível, `ui_locales=` para substituir o idioma padrão, ou `identifier=` para preencher previamente o novo valor na rota de email, telefone ou nome de usuário.',
+        'Combine seu domínio com a rota para formar o URL de configurações da conta (por exemplo, https://auth.foo.com/account/email). Opcionalmente, adicione `redirect=` para retornar os usuários ao seu aplicativo após uma atualização bem-sucedida, `show_success=true` para manter a página de sucesso visível, `ui_locales=` para substituir o idioma padrão, `login_hint=` para preencher previamente o identificador na página de login, ou `identifier=` para preencher previamente o novo valor na rota de email, telefone ou nome de usuário.',
       single_task_flows_description:
-        'Direcione os usuários diretamente para um fluxo específico (por exemplo, vinculação de email). Opcionalmente, adicione `redirect=` para retornar os usuários ao seu aplicativo após uma atualização bem-sucedida, `show_success=true` para manter a página de sucesso visível, `ui_locales=` para substituir o idioma padrão, ou `identifier=` para preencher previamente o novo valor na rota de email, telefone ou nome de usuário.',
+        'Direcione os usuários diretamente para um fluxo específico (por exemplo, vinculação de email). Opcionalmente, adicione `redirect=` para retornar os usuários ao seu aplicativo após uma atualização bem-sucedida, `show_success=true` para manter a página de sucesso visível, `ui_locales=` para substituir o idioma padrão, `login_hint=` para preencher previamente o identificador na página de login, ou `identifier=` para preencher previamente o novo valor na rota de email, telefone ou nome de usuário.',
       tooltips: {
         email: 'Atualize seu endereço de e-mail principal',
         phone: 'Atualize seu número de telefone principal',

@@ -2,6 +2,7 @@
 import { UserScope } from '@logto/core-kit';
 import {
   VerificationType,
+  isVerificationCodeMfaFactor,
   MfaFactor,
   AccountCenterControlValue,
   userMfaVerificationResponseGuard,
@@ -25,7 +26,10 @@ import { buildVerificationRecordByIdAndType } from '#src/libraries/verification.
 import koaGuard from '#src/middleware/koa-guard.js';
 import { assertFirstPartyClient } from '#src/utils/assert-first-party-client.js';
 import assertThat from '#src/utils/assert-that.js';
-import { transpileUserMfaVerifications } from '#src/utils/user.js';
+import {
+  createVerificationCodeMfaVerification,
+  transpileUserMfaVerifications,
+} from '#src/utils/user.js';
 
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
@@ -86,6 +90,8 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
           type: z.literal(MfaFactor.BackupCode),
           codes: z.string().array(),
         }),
+        z.object({ type: z.literal(MfaFactor.EmailVerificationCode) }),
+        z.object({ type: z.literal(MfaFactor.PhoneVerificationCode) }),
       ]),
       status: [204, 400, 401, 403, 422],
     }),
@@ -174,7 +180,9 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
             })
           );
           assertThat(
-            user.mfaVerifications.some(({ type }) => type !== MfaFactor.BackupCode),
+            user.mfaVerifications.some(
+              ({ type }) => type !== MfaFactor.BackupCode && !isVerificationCodeMfaFactor(type)
+            ),
             new RequestError({
               code: 'session.mfa.backup_code_can_not_be_alone',
               status: 422,
@@ -243,7 +251,17 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
 
           break;
         }
-        // No default
+        default: {
+          const updatedUser = await updateUserById(userId, {
+            mfaVerifications: [
+              ...user.mfaVerifications,
+              createVerificationCodeMfaVerification(user, ctx.guard.body.type),
+            ],
+            logtoConfig: buildUpdatedUserLogtoConfig(user, { mfa: { enabled: true } }),
+          });
+
+          ctx.appendDataHookContext('User.Data.Updated', { user: updatedUser });
+        }
       }
 
       ctx.status = 204;

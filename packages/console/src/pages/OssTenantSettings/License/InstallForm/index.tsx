@@ -51,7 +51,7 @@ function InstallForm({ isReplacing, onCancel, onInstalled }: Props) {
       <FormField
         isRequired
         title="tenants.license.key_field"
-        description="tenants.license.key_field_description"
+        description="tenants.license.key_field_cloud_description"
       >
         <Textarea
           {...licenseField}
