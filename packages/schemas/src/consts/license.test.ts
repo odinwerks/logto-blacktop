@@ -104,15 +104,15 @@ describe('licensePayloadGuard', () => {
 });
 
 describe('ossDefaultQuota', () => {
-  it('locks every feature and caps SAML applications at 3', () => {
+  it('unlocks all self-hosted features and removes the SAML application cap', () => {
     expect(ossDefaultQuota).toStrictEqual({
-      hideLogtoBranding: false,
-      bringYourUi: false,
-      idpInitiatedSso: false,
-      consoleCollaboration: false,
-      mandatoryMfa: false,
+      hideLogtoBranding: true,
+      bringYourUi: true,
+      idpInitiatedSso: true,
+      consoleCollaboration: true,
+      mandatoryMfa: true,
       hostedEmail: false,
-      samlApplicationsLimit: 3,
+      samlApplicationsLimit: null,
     });
   });
 });
@@ -135,9 +135,9 @@ describe('resolveLicenseQuota', () => {
   });
 
   it('keeps the OSS default for an entitlement the license does not carry', () => {
-    expect(resolveLicenseQuota({ hideLogtoBranding: true })).toStrictEqual({
+    expect(resolveLicenseQuota({ hostedEmail: true })).toStrictEqual({
       ...ossDefaultQuota,
-      hideLogtoBranding: true,
+      hostedEmail: true,
     });
   });
 

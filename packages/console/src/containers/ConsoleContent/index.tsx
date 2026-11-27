@@ -4,8 +4,6 @@ import { safeLazy } from 'react-safe-lazy';
 
 import DelayedSuspenseFallback from '@/components/DelayedSuspenseFallback';
 import HostedEmailCapBanner from '@/components/HostedEmailCapBanner';
-import LicenseUsageBanner from '@/components/LicenseUsageBanner';
-import OssLicenseBanner from '@/components/OssLicenseBanner';
 import OssTenantMfaBanner from '@/components/OssTenantMfaBanner';
 import ReadOnlyAccessNotification from '@/components/ReadOnlyAccessNotification';
 import { isDevFeaturesEnabled } from '@/consts/env';
@@ -46,8 +44,6 @@ function ConsoleContent() {
             <ReadOnlyAccessNotification />
           </Fragment>
           <OssTenantMfaBanner />
-          <OssLicenseBanner />
-          <LicenseUsageBanner />
           <Suspense fallback={<DelayedSuspenseFallback />}>{routes}</Suspense>
         </div>
       </OverlayScrollbar>

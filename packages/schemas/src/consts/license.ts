@@ -249,20 +249,17 @@ export const licensePayloadGuard = z.object({
 >;
 
 /**
- * The entitlements of a self-hosted instance with no license key installed, i.e. today's OSS.
- *
- * Every feature is locked and SAML applications keep the long-standing cap of 3. Core falls back to
- * this when no valid license is installed, and Console displays it, so there is exactly one
- * definition of "self-hosted, no license".
+ * Blacktop: all self-hosted entitlements are unlocked by default without a license key.
+ * `hostedEmail` stays `false` because it requires Logto Cloud's managed email service.
  */
 export const ossDefaultQuota = Object.freeze({
-  hideLogtoBranding: false,
-  bringYourUi: false,
-  idpInitiatedSso: false,
-  consoleCollaboration: false,
-  mandatoryMfa: false,
+  hideLogtoBranding: true,
+  bringYourUi: true,
+  idpInitiatedSso: true,
+  consoleCollaboration: true,
+  mandatoryMfa: true,
   hostedEmail: false,
-  samlApplicationsLimit: 3,
+  samlApplicationsLimit: null,
 } satisfies LicenseQuota);
 
 /**

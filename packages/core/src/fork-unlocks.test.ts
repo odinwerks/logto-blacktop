@@ -15,17 +15,51 @@
  * merge re-gated something: re-apply the unlock, or change this test
  * deliberately and say why in the commit message.
  *
- * Unlocks pinned here (all from 44fa56b85 / 0a7ee51c8, re-applied in
- * 0e3f8fd73 and 631d5f7ef):
- * - hiding the Logto branding and the Custom UI CSP on self-hosted
+ * Unlocks pinned here:
+ * - all self-hosted entitlements unlocked in `ossDefaultQuota`
+ * - `assertLicenseGrants` resolves unconditionally for every entitlement
+ * - self-hosted license usage telemetry & Cloud refresh disabled
+ * - hiding the Logto branding, Custom UI CSP, and COOP on self-hosted
  * - no SAML application cap outside Cloud
  * - no admin-tenant JWT customizer gate
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { type LicenseQuota, ossDefaultQuota } from '@logto/schemas';
+
+import { isLicenseUsageReportingEnabled } from '#src/license/LicenseReader.js';
+import { assertLicenseGrants } from '#src/routes-me/tenant-organization.js';
+
 const read = (relativePath: string) =>
   fs.readFileSync(path.join(process.cwd(), relativePath), 'utf8');
+
+describe('fork unlocks: self-hosted license entitlements and telemetry', () => {
+  it('unlocks all self-hosted entitlements in ossDefaultQuota', () => {
+    expect(ossDefaultQuota).toStrictEqual({
+      hideLogtoBranding: true,
+      bringYourUi: true,
+      idpInitiatedSso: true,
+      consoleCollaboration: true,
+      mandatoryMfa: true,
+      hostedEmail: false,
+      samlApplicationsLimit: null,
+    });
+  });
+
+  it('allows every license-gated feature unconditionally in assertLicenseGrants', async () => {
+    for (const feature of Object.keys(ossDefaultQuota) as Array<keyof LicenseQuota>) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(assertLicenseGrants(feature)).resolves.toBeUndefined();
+    }
+  });
+
+  it('disables self-hosted license usage reporting and Cloud license refresh', () => {
+    expect(isLicenseUsageReportingEnabled()).toBe(false);
+    const licenseReader = read('src/license/LicenseReader.ts');
+    expect(licenseReader).not.toContain('this.#startRefresh(');
+  });
+});
 
 describe('fork unlocks: self-hosted sign-in experience', () => {
   const library = read('src/libraries/sign-in-experience/index.ts');
@@ -36,12 +70,13 @@ describe('fork unlocks: self-hosted sign-in experience', () => {
     expect(library).not.toContain('isHideLogtoBrandingGrantedByLicense');
   });
 
-  it('accepts hideLogtoBranding and customUiCsp without a license', () => {
-    // The write path must not consult the self-hosted license for either field.
+  it('accepts hideLogtoBranding, customUiCsp, and crossOriginOpenerPolicy without a license or dev flag', () => {
+    // The write path must not consult the self-hosted license or dev flag for any of these fields.
     expect(routes).not.toContain('licenseQuota.hideLogtoBranding');
     expect(routes).not.toContain('licenseQuota.bringYourUi');
     expect(routes).not.toContain('Hide Logto branding is not supported in this environment');
     expect(routes).not.toContain('Custom UI CSP configuration is not available');
+    expect(routes).not.toContain('Cross-Origin-Opener-Policy configuration is not available');
   });
 });
 

@@ -317,7 +317,7 @@ describe('system license usage', () => {
     LicenseReader.shared.invalidate();
   });
 
-  it('GET /systems/license should return the usage, its limits and the warnings', async () => {
+  it('GET /systems/license should return the usage, its limits and the warnings with reporting disabled', async () => {
     await installWithNotices();
 
     const response = await systemRequest.get('/systems/license');
@@ -330,7 +330,7 @@ describe('system license usage', () => {
         { metric: LicenseUsageMetric.Mau, limit: 50_000, value: 60_000 },
         productionDeploymentsNotice,
       ],
-      usageReportingEnabled: true,
+      usageReportingEnabled: false,
     });
   });
 

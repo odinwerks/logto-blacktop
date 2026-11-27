@@ -61,12 +61,15 @@ describe('buildSelfHostedSubscriptionQuota', () => {
     });
   });
 
-  it('restores the OSS SAML cap at grace expiry, even if the key has not expired', () => {
+  it('restores the OSS default SAML cap at grace expiry, even if the key has not expired', () => {
     expect(
       buildSelfHostedSubscriptionQuota(
         getEffectiveLicenseQuota(license, Date.parse(license.graceEndsAt))
       )
-    ).toStrictEqual({ ...defaultSubscriptionQuota, samlApplicationsLimit: 3 });
+    ).toStrictEqual({
+      ...defaultSubscriptionQuota,
+      samlApplicationsLimit: ossDefaultQuota.samlApplicationsLimit,
+    });
   });
 });
 
@@ -90,16 +93,7 @@ describe('getEffectiveLicenseQuota', () => {
   });
 
   it.each([0, 1])('falls back to OSS defaults %i ms after grace ends', (offset) => {
-    expect(getEffectiveLicenseQuota(fullLicense, graceEndsAt + offset)).toEqual({
-      hideLogtoBranding: false,
-      bringYourUi: false,
-      idpInitiatedSso: false,
-      consoleCollaboration: false,
-      mandatoryMfa: false,
-      hostedEmail: false,
-      samlApplicationsLimit: 3,
-    });
-    expect(fullLicense.quota.bringYourUi).toBe(true);
+    expect(getEffectiveLicenseQuota(fullLicense, graceEndsAt + offset)).toEqual(ossDefaultQuota);
   });
 
   it('honors an expired key and a refused refresh while still inside grace', () => {

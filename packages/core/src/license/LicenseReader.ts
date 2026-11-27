@@ -96,10 +96,9 @@ const parseRefreshNotices = (body: unknown): Optional<LicenseUsageWarning[]> => 
 };
 
 /**
- * Whether the license refresh carries the usage of this deployment. Operators opt out with
- * `SELF_HOSTED_LICENSE_USAGE_REPORTING_DISABLED`; the refresh itself runs either way.
+ * Blacktop: disable self-hosted license usage telemetry unconditionally.
  */
-export const isLicenseUsageReportingEnabled = () => !EnvSet.values.isLicenseUsageReportingDisabled;
+export const isLicenseUsageReportingEnabled = () => false;
 
 /**
  * Integration tests run a production build that trusts a fixture public key (see
@@ -245,22 +244,7 @@ export default class LicenseReader {
         ...(refreshState.cloudNotices && { cloudNotices: refreshState.cloudNotices }),
       };
 
-      // A newly installed key has no attempt timestamp, so the first read registers it immediately.
-      const shouldRefresh =
-        refreshState.lastAttemptAt === undefined ||
-        (isOlderThan(lastRefreshedAt, refreshInterval) &&
-          isOlderThan(refreshState.lastAttemptAt, refreshAttemptInterval));
-
-      if (deploymentId && shouldRefresh) {
-        this.#startRefresh({
-          pool,
-          license,
-          deploymentId,
-          refreshState,
-          installedJwt: installed.jwt,
-        });
-      }
-
+      // Blacktop: never phone home to the Cloud license service or report deployment usage.
       return license;
     } catch (error: unknown) {
       if (!(error instanceof LicenseVerificationError)) {

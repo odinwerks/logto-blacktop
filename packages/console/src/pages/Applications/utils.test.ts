@@ -1,8 +1,6 @@
-import { ossDefaultQuota } from '@logto/schemas';
-
 import { shouldListDynamicApp, shouldShowSamlAppLimitNotice } from './utils';
 
-const ossSamlApplicationsLimit = ossDefaultQuota.samlApplicationsLimit;
+const ossSamlApplicationsLimit = 3;
 const belowSamlLimit = ossSamlApplicationsLimit - 1;
 
 describe('shouldShowSamlAppLimitNotice', () => {
