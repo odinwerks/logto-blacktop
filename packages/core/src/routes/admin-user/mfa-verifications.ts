@@ -6,6 +6,7 @@ import qrcode from 'qrcode';
 import { object, string, z } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import {
   generateBackupCodes,
   validateBackupCodes,
@@ -208,6 +209,10 @@ export default function adminUserMfaVerificationsRoutes<T extends ManagementApiR
       await updateUserById(userId, {
         mfaVerifications: mfaVerifications.filter(({ id }) => id !== verification.id),
       });
+
+      // Removing a factor is an MFA reset: sessions and trusted devices that were allowed to
+      // skip MFA must not outlive it.
+      await revokeUserSessionsAndGrants(queries, userId);
 
       ctx.status = 204;
 

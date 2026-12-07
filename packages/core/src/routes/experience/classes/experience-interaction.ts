@@ -33,6 +33,7 @@ import { conditional, trySafe } from '@silverhand/essentials';
 import { z } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import { isMfaRequiredByUser } from '#src/libraries/sign-in-experience/mfa-policy.js';
 import { buildUserPasswordPayload } from '#src/libraries/user.utils.js';
 import { type LogEntry } from '#src/middleware/koa-audit-log.js';
@@ -1113,6 +1114,10 @@ export default class ExperienceInteraction {
           passwordEncryptionMethod,
         }),
       });
+
+      // The password reset is a credential change: every session, token, grant and trusted
+      // device issued before it must stop working, including the one that started the reset.
+      await revokeUserSessionsAndGrants(this.tenant.queries, user.id);
 
       await this.cleanUp();
 

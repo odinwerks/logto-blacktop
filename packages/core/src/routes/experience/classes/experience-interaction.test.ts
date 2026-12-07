@@ -73,6 +73,9 @@ import {
 const { jest } = import.meta;
 const { mockEsm } = createMockUtils(jest);
 
+const revokeUserSessionsAndGrants = jest.fn();
+mockEsm('#src/libraries/session/revoke-user.js', () => ({ revokeUserSessionsAndGrants }));
+
 mockEsm('#src/utils/tenant.js', () => ({
   getTenantId: () => [adminTenantId],
 }));
@@ -672,6 +675,25 @@ describe('ExperienceInteraction class', () => {
         {}
       );
       expect(experienceInteraction.toJson().authenticationProofs).toEqual([]);
+    });
+
+    it('revokes the existing sessions after a forgotten password is reset', async () => {
+      const { experienceInteraction } = createSignInInteraction({
+        interactionEvent: InteractionEvent.ForgotPassword,
+        interactionResult: {
+          profile: {
+            passwordEncrypted: 'encrypted',
+            passwordEncryptionMethod: UsersPasswordEncryptionMethod.Argon2i,
+          },
+        },
+      });
+
+      await experienceInteraction.submit();
+
+      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(
+        expect.anything(),
+        mockUser.id
+      );
     });
 
     it('keeps the proofs out of the sanitized interaction data', async () => {

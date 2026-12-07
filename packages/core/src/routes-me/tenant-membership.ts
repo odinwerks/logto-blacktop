@@ -1,4 +1,9 @@
-import { Organizations, defaultManagementApiAdminName } from '@logto/schemas';
+import {
+  Organizations,
+  TenantScope,
+  adminTenantId,
+  defaultManagementApiAdminName,
+} from '@logto/schemas';
 import { generateStandardId } from '@logto/shared';
 import {
   sql,
@@ -6,6 +11,7 @@ import {
   type DatabaseTransactionConnection,
 } from '@silverhand/slonik';
 
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import { createOneTimeTokenQueries } from '#src/queries/one-time-tokens.js';
 import OrganizationQueries from '#src/queries/organization/index.js';
 import { createRolesQueries } from '#src/queries/roles.js';
@@ -97,3 +103,46 @@ export const withTenantMembership = async <T>(
 
     return run(createTenantMembershipTransaction(connection));
   });
+
+/**
+ * Bring a tenant member's Console access in line with their tenant roles after a change made
+ * outside the membership routes, e.g. the organization Management API replacing their roles or
+ * removing them as a member.
+ *
+ * Console access is the legacy `default:admin` user role, which carries the `all` scope of the
+ * default tenant Management API, while the tenant organization role only carries `write:data`.
+ * Without the latter the member is read-only (or gone), so the user role must go with it, together
+ * with every session, grant and token that still carries the old scopes in a refresh response.
+ *
+ * Only the admin tenant's tenant organization is affected; every other organization, and every
+ * other tenant, leaves Console access alone.
+ */
+export const syncTenantConsoleAccess = async (
+  tenant: Pick<TenantContext, 'id' | 'queries'>,
+  organizationId: string,
+  userId: string,
+  run = withTenantMembership
+) => {
+  if (tenant.id !== adminTenantId || organizationId !== tenantOrganizationId) {
+    return;
+  }
+
+  const isRevoked = await run(tenant, async ({ organizations, consoleAccess }) => {
+    const scopes = await organizations.relations.usersRoles.getUserScopes(
+      tenantOrganizationId,
+      userId
+    );
+
+    if (scopes.some(({ name }) => name === TenantScope.WriteData)) {
+      return false;
+    }
+
+    await consoleAccess.revoke(userId);
+
+    return true;
+  });
+
+  if (isRevoked) {
+    await revokeUserSessionsAndGrants(tenant.queries, userId);
+  }
+};

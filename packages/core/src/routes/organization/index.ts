@@ -14,6 +14,7 @@ import SchemaRouter from '#src/utils/SchemaRouter.js';
 import { parseSearchOptions } from '#src/utils/search.js';
 
 import { captureEvent } from '../../utils/posthog.js';
+import { syncTenantConsoleAccess } from '../../routes-me/tenant-membership.js';
 import organizationInvitationRoutes from '../organization-invitation/index.js';
 import organizationRoleRoutes from '../organization-role/index.js';
 import organizationScopeRoutes from '../organization-scope/index.js';
@@ -119,7 +120,9 @@ export default function organizationRoutes<T extends ManagementApiRouter>(
     }
   );
 
-  userRoutes(router, organizations, quota);
+  userRoutes(router, organizations, quota, async (organizationId, userId) => {
+    await syncTenantConsoleAccess(args[1], organizationId, userId);
+  });
   applicationRoutes(router, organizations);
   jitRoutes(router, organizations);
 

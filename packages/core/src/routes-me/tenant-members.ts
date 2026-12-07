@@ -6,6 +6,7 @@ import {
 import { z } from 'zod';
 
 import koaGuard from '#src/middleware/koa-guard.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import type { RouterInitArgs } from '#src/routes/types.js';
 
 import { withTenantMembership } from './tenant-membership.js';
@@ -114,6 +115,12 @@ export default function tenantMemberRoutes<T extends AuthedMeRouter>(
         });
         await membership.consoleAccess.revoke(userId);
       });
+
+      /**
+       * Removing the role row does not end the sessions, grants or refresh tokens the member was
+       * already issued with it; the next refresh would otherwise keep the old scopes alive.
+       */
+      await revokeUserSessionsAndGrants(tenant.queries, userId);
 
       ctx.status = 204;
 

@@ -22,7 +22,9 @@ import userRoleRelationRoutes from './role-relations.js';
 export default function userRoutes(
   router: SchemaRouter<OrganizationKeys, CreateOrganization, Organization>,
   organizations: OrganizationQueries,
-  quota: QuotaLibrary
+  quota: QuotaLibrary,
+  /** Called after a change that may reduce the user's access, e.g. a removed role. */
+  onUserAccessReduced?: (organizationId: string, userId: string) => Promise<void>
 ) {
   router.get(
     '/:id/users',
@@ -141,6 +143,8 @@ export default function userRoutes(
       // above (computed from the requested set size) remains authoritative.
       const { added, removed } = await organizations.relations.users.replaceWithDelta(id, userIds);
 
+      await Promise.all(removed.map(async (userId) => onUserAccessReduced?.(id, userId)));
+
       ctx.status = 204;
 
       ctx.appendDataHookContext('Organization.Membership.Updated', {
@@ -168,6 +172,8 @@ export default function userRoutes(
       } = ctx.guard;
 
       await organizations.relations.users.delete({ organizationId: id, userId });
+
+      await onUserAccessReduced?.(id, userId);
 
       ctx.status = 204;
 
@@ -206,5 +212,5 @@ export default function userRoutes(
     }
   );
 
-  userRoleRelationRoutes(router, organizations);
+  userRoleRelationRoutes(router, organizations, onUserAccessReduced);
 }

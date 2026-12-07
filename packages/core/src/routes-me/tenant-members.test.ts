@@ -43,6 +43,8 @@ const getUsersByOrganizationId = jest.fn(async () => [
 const getUserScopes = jest.fn(async () => []);
 
 const revokeConsoleAccess = jest.fn();
+const revokeUserSessionsAndGrants = jest.fn();
+mockEsm('#src/libraries/session/revoke-user.js', () => ({ revokeUserSessionsAndGrants }));
 
 const organizations = {
   relations: {
@@ -142,6 +144,7 @@ describe('me tenant member routes', () => {
         userId: 'other-admin',
       });
       expect(revokeConsoleAccess).toHaveBeenCalledWith('other-admin');
+      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), 'other-admin');
     });
 
     it('should reject a non-member removing someone else', async () => {
@@ -168,6 +171,7 @@ describe('me tenant member routes', () => {
       expect(response.status).toBe(422);
       expect(deleteMember).not.toHaveBeenCalled();
       expect(revokeConsoleAccess).not.toHaveBeenCalled();
+      expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
     });
   });
 

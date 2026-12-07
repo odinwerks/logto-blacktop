@@ -16,6 +16,7 @@ import { boolean, literal, nativeEnum, object, string } from 'zod';
 import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import { buildManagementApiContext } from '#src/libraries/hook/utils.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import {
   adminUserLogtoConfigResponseGuard,
   buildAdminUserLogtoConfigResponse,
@@ -385,6 +386,10 @@ export default function adminUserBasicsRoutes<T extends ManagementApiRouter>(
         userId,
         await buildUserPasswordPayloadFromPassword(password)
       );
+
+      // A password set by an admin is a reset: sessions, refresh tokens and trusted devices
+      // obtained with the old password must not survive it.
+      await revokeUserSessionsAndGrants(queries, userId);
 
       ctx.body = transpileAdminUserProfileResponse(user);
 

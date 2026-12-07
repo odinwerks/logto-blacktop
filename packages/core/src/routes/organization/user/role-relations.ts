@@ -19,7 +19,9 @@ import type SchemaRouter from '#src/utils/SchemaRouter.js';
 // extracting the common logic to a class once we have one more relation like this.
 export default function userRoleRelationRoutes(
   router: SchemaRouter<OrganizationKeys, CreateOrganization, Organization>,
-  organizations: OrganizationQueries
+  organizations: OrganizationQueries,
+  /** Called after a change that may reduce the user's access, e.g. a role demotion. */
+  onUserAccessReduced?: (organizationId: string, userId: string) => Promise<void>
 ) {
   const params = Object.freeze({ id: z.string().min(1), userId: z.string().min(1) } as const);
   const pathname = '/:id/users/:userId/roles';
@@ -155,6 +157,8 @@ export default function userRoleRelationRoutes(
 
       await organizations.relations.usersRoles.replace(id, userId, roleIds);
 
+      await onUserAccessReduced?.(id, userId);
+
       ctx.status = 204;
       return next();
     }
@@ -174,6 +178,8 @@ export default function userRoleRelationRoutes(
         organizationRoleId,
         userId,
       });
+
+      await onUserAccessReduced?.(id, userId);
 
       ctx.status = 204;
       return next();

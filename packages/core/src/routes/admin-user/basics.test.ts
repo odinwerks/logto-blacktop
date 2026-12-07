@@ -16,7 +16,10 @@ import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
-const { mockEsmWithActual } = createMockUtils(jest);
+const { mockEsm, mockEsmWithActual } = createMockUtils(jest);
+
+const revokeUserSessionsAndGrants = jest.fn();
+mockEsm('#src/libraries/session/revoke-user.js', () => ({ revokeUserSessionsAndGrants }));
 
 const mockedQueries = {
   signInExperiences: {
@@ -451,6 +454,8 @@ describe('adminUserRoutes', () => {
     expect(passwordCall?.[1].passwordEncryptionMethod).toBe(UsersPasswordEncryptionMethod.Argon2i);
     expect(typeof passwordCall?.[1].passwordUpdatedAt).toBe('number');
     expect(passwordCall?.[1].isPasswordExpired).toBe(false);
+    // A password reset by an admin must end the sessions and tokens issued before it.
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockedUserId);
     expect(response.status).toEqual(200);
     expect(response.body).toEqual({
       ...mockUserResponse,

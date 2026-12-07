@@ -18,7 +18,10 @@ import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
-const { mockEsmWithActual } = createMockUtils(jest);
+const { mockEsm, mockEsmWithActual } = createMockUtils(jest);
+
+const revokeUserSessionsAndGrants = jest.fn();
+mockEsm('#src/libraries/session/revoke-user.js', () => ({ revokeUserSessionsAndGrants }));
 
 const mockedQueries = {
   users: {
@@ -382,6 +385,8 @@ describe('adminUserRoutes', () => {
     expect(updateUserById).toHaveBeenCalledWith(mockUser.id, {
       mfaVerifications: [],
     });
+    // Removing a factor is an MFA reset and must end the user's existing sessions.
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id);
   });
 
   it('DELETE /users/:userId/mfa-verifications/:verificationId should throw with wrong verification id', async () => {
@@ -392,5 +397,6 @@ describe('adminUserRoutes', () => {
     await expect(
       userRequest.delete(`/users/${mockUser.id}/mfa-verifications/wrong-verification-id`)
     ).resolves.toHaveProperty('status', 404);
+    expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
   });
 });
