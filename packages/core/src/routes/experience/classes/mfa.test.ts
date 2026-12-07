@@ -17,6 +17,7 @@ import {
 import { LogEntry } from '#src/middleware/koa-audit-log.js';
 import type Libraries from '#src/tenants/Libraries.js';
 import type Queries from '#src/tenants/Queries.js';
+import { sensitiveDataMask } from '#src/utils/sensitive-data.js';
 
 import { type InteractionContext } from '../types.js';
 
@@ -1249,7 +1250,12 @@ describe('Mfa.addBackupCodeByVerificationId', () => {
 
     await mfa.addBackupCodeByVerificationId(record.id, log);
 
-    expect(log.payload.verification).toEqual(record.toSanitizedJson());
+    // The audit-log sanitizer masks a `code` key on BackupCode records even when it is unset,
+    // so the sanitized JSON's `code: undefined` arrives in the payload as the mask.
+    expect(log.payload.verification).toEqual({
+      ...record.toSanitizedJson(),
+      code: sensitiveDataMask,
+    });
     expect(log.payload.verification).not.toHaveProperty('backupCodes');
     expect(mfa.data.backupCode).toEqual({ type: MfaFactor.BackupCode, codes });
   });
