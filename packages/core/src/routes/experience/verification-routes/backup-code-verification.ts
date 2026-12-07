@@ -81,14 +81,8 @@ export default function backupCodeVerificationRoutes<T extends ExperienceInterac
       action: Action.Submit,
     }),
     async (ctx, next) => {
-      const { experienceInteraction, verificationAuditLog } = ctx;
+      const { experienceInteraction } = ctx;
       const { code } = ctx.guard.body;
-
-      verificationAuditLog.append({
-        payload: {
-          code,
-        },
-      });
 
       assertThat(
         experienceInteraction.subjectUserId,

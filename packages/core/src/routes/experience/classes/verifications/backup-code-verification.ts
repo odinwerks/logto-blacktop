@@ -72,7 +72,7 @@ export class BackupCodeVerification implements MfaVerificationRecord<Verificatio
 
   async verify(code: string) {
     const {
-      users: { findUserById, updateUserById },
+      users: { findUserById, consumeUserBackupCode },
     } = this.queries;
 
     // Directly return if the code has been verified
@@ -93,28 +93,12 @@ export class BackupCodeVerification implements MfaVerificationRecord<Verificatio
       'session.mfa.invalid_backup_code'
     );
 
-    // Mark the backup code as used with used time
-    await updateUserById(this.userId, {
-      mfaVerifications: mfaVerifications.map((mfa) => {
-        if (mfa.id !== backupCodes.id || mfa.type !== MfaFactor.BackupCode) {
-          return mfa;
-        }
+    // Mark the backup code as used with used time. The update is conditional on the code still
+    // being unused in the database, so a concurrent request that consumed it first makes this
+    // one fail instead of both being accepted.
+    const updatedUser = await consumeUserBackupCode(this.userId, backupCodes.id, code);
 
-        return {
-          ...mfa,
-          codes: mfa.codes.map((backupCode) => {
-            if (backupCode.code !== code) {
-              return backupCode;
-            }
-
-            return {
-              ...backupCode,
-              usedAt: new Date().toISOString(),
-            };
-          }),
-        };
-      }),
-    });
+    assertThat(updatedUser, 'session.mfa.invalid_backup_code');
 
     this.code = code;
   }

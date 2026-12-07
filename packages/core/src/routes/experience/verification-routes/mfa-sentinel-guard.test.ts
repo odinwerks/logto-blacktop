@@ -201,6 +201,11 @@ describe('MFA verification routes sentinel guard', () => {
 
     await handler(ctx, jest.fn().mockImplementation(resolveVoid));
 
+    // The submitted backup code must never reach the audit log payload.
+    expect(JSON.stringify(ctx.verificationAuditLog.append.mock.calls)).not.toContain(
+      'backup-code'
+    );
+
     expect(withSentinel).toHaveBeenCalledWith(
       expect.objectContaining({
         action: SentinelActivityAction.MfaBackupCode,

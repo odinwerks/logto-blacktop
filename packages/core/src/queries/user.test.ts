@@ -31,6 +31,7 @@ const {
   hasUserWithPhone,
   updateUserById,
   updateUserTotpMfaVerificationLastUsed,
+  consumeUserBackupCode,
   deleteUserById,
   deleteUserIdentity,
   countUsers,
@@ -401,6 +402,86 @@ describe('user query', () => {
     await expect(
       updateUserTotpMfaVerificationLastUsed(id, mfaVerificationId, usedTimeStep, lastUsedAt)
     ).resolves.toEqual(databaseValue);
+  });
+
+  it('consumeUserBackupCode', async () => {
+    const id = 'foo';
+    const mfaVerificationId = 'backup-code-id';
+    const code = '0123456789';
+    const usedAt = '2024-01-01T00:00:00.000Z';
+    const expectSql = sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = $1 and item->>'type' = $2
+              then jsonb_set(
+                item,
+                '{codes}',
+                coalesce(
+                  (
+                    select jsonb_agg(
+                      case
+                        when code_item->>'code' = $3
+                          and coalesce(code_item->>'usedAt', '') = ''
+                          then code_item || jsonb_build_object('usedAt', $4::text)
+                        else code_item
+                      end
+                      order by code_ordinal
+                    )
+                    from jsonb_array_elements(
+                      case
+                        when jsonb_typeof(item->'codes') = 'array' then item->'codes'
+                        else '[]'::jsonb
+                      end
+                    ) with ordinality as record_code(code_item, code_ordinal)
+                  ),
+                  '[]'::jsonb
+                )
+              )
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = $5
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item),
+            jsonb_array_elements(
+              case
+                when jsonb_typeof(item->'codes') = 'array' then item->'codes'
+                else '[]'::jsonb
+              end
+            ) as record_code(code_item)
+          where item->>'id' = $6
+            and item->>'type' = $7
+            and code_item->>'code' = $8
+            and coalesce(code_item->>'usedAt', '') = ''
+        )
+      returning *
+    `;
+
+    mockQuery.mockImplementationOnce(async (sql, values) => {
+      expectSqlAssert(sql, expectSql.sql);
+      expect(values).toEqual([
+        mfaVerificationId,
+        MfaFactor.BackupCode,
+        code,
+        usedAt,
+        id,
+        mfaVerificationId,
+        MfaFactor.BackupCode,
+        code,
+      ]);
+
+      return createMockQueryResult([databaseValue]);
+    });
+
+    await expect(consumeUserBackupCode(id, mfaVerificationId, code, usedAt)).resolves.toEqual(
+      databaseValue
+    );
   });
 
   it('deleteUserById', async () => {

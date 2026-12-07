@@ -1,6 +1,8 @@
-import { sanitizeSensitiveDataRecord } from './sensitive-data.js';
+import { LogResult } from '@logto/schemas';
 
-describe('sanitizeSensitiveDataRecord', () => {
+import { sanitizeLogContextPayload, sanitizeSensitiveDataRecord } from './sensitive-data.js';
+
+describe('sensitive data sanitization', () => {
   it('uses one canonical policy for omitted, masked, and explicitly safe fields', () => {
     const nul = String.fromCodePoint(0);
 
@@ -31,14 +33,56 @@ describe('sanitizeSensitiveDataRecord', () => {
       sanitizeSensitiveDataRecord({
         verification: { type: 'BackupCode', backupCodes: ['a1b2c3d4e5'] },
         bindMfa: { type: 'BackupCode', codes: ['a1b2c3d4e5'] },
+        verificationRecord: {
+          id: 'record-1',
+          type: 'BackupCode',
+          userId: 'user-1',
+          code: 'a1b2c3d4e5',
+        },
+        totpVerificationRecord: { id: 'record-2', type: 'Totp', code: '123456' },
         customData: { codes: ['promo-1'] },
         error: { code: 'session.mfa.invalid_backup_code' },
       })
     ).toEqual({
       verification: { type: 'BackupCode', backupCodes: '******' },
       bindMfa: { type: 'BackupCode', codes: '******' },
+      verificationRecord: {
+        id: 'record-1',
+        type: 'BackupCode',
+        userId: 'user-1',
+        code: '******',
+      },
+      totpVerificationRecord: { id: 'record-2', type: 'Totp', code: '123456' },
       customData: { codes: ['promo-1'] },
       error: { code: 'session.mfa.invalid_backup_code' },
+    });
+  });
+
+  it('masks a backup code appended to a backup-code log entry and keeps error codes', () => {
+    expect(
+      sanitizeLogContextPayload({
+        key: 'Interaction.SignIn.Verification.BackupCode.Submit',
+        result: LogResult.Success,
+        payload: { code: 'a1b2c3d4e5' },
+        error: { code: 'session.mfa.invalid_backup_code' },
+      })
+    ).toEqual({
+      key: 'Interaction.SignIn.Verification.BackupCode.Submit',
+      result: LogResult.Success,
+      payload: { code: '******' },
+      error: { code: 'session.mfa.invalid_backup_code' },
+    });
+
+    expect(
+      sanitizeLogContextPayload({
+        key: 'Interaction.SignIn.Verification.Totp.Submit',
+        result: LogResult.Success,
+        payload: { code: '123456' },
+      })
+    ).toEqual({
+      key: 'Interaction.SignIn.Verification.Totp.Submit',
+      result: LogResult.Success,
+      payload: { code: '123456' },
     });
   });
 });

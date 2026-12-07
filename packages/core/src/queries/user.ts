@@ -501,6 +501,74 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
       returning *
     `);
 
+  /**
+   * Atomically mark one backup code as used.
+   *
+   * The `exists` predicate and the write are one statement, so PostgreSQL re-evaluates the
+   * predicate against the committed row when a concurrent transaction already touched it: the
+   * second consumer matches zero rows instead of overwriting the first one's `usedAt` or
+   * resurrecting an earlier-used code through a stale read-modify-write.
+   */
+  const consumeUserBackupCode = async (
+    id: string,
+    mfaVerificationId: string,
+    code: string,
+    usedAt = new Date().toISOString()
+  ) =>
+    pool.maybeOne<User>(sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = ${mfaVerificationId} and item->>'type' = ${MfaFactor.BackupCode}
+              then jsonb_set(
+                item,
+                '{codes}',
+                coalesce(
+                  (
+                    select jsonb_agg(
+                      case
+                        when code_item->>'code' = ${code}
+                          and coalesce(code_item->>'usedAt', '') = ''
+                          then code_item || jsonb_build_object('usedAt', ${usedAt}::text)
+                        else code_item
+                      end
+                      order by code_ordinal
+                    )
+                    from jsonb_array_elements(
+                      case
+                        when jsonb_typeof(item->'codes') = 'array' then item->'codes'
+                        else '[]'::jsonb
+                      end
+                    ) with ordinality as record_code(code_item, code_ordinal)
+                  ),
+                  '[]'::jsonb
+                )
+              )
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = ${id}
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item),
+            jsonb_array_elements(
+              case
+                when jsonb_typeof(item->'codes') = 'array' then item->'codes'
+                else '[]'::jsonb
+              end
+            ) as record_code(code_item)
+          where item->>'id' = ${mfaVerificationId}
+            and item->>'type' = ${MfaFactor.BackupCode}
+            and code_item->>'code' = ${code}
+            and coalesce(code_item->>'usedAt', '') = ''
+        )
+      returning *
+    `);
+
   const insertUserQuery = buildInsertIntoWithPool(pool)(Users, {
     returning: true,
   });
@@ -581,6 +649,7 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
     findUsersByIds,
     updateUserById,
     updateUserTotpMfaVerificationLastUsed,
+    consumeUserBackupCode,
     insertUser,
     deleteUserById,
     deleteUserIdentity,
