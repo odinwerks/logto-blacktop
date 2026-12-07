@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import { emailRegEx, numberAndAlphabetRegEx, phoneRegEx, usernameRegEx } from '@logto/core-kit';
+import { numberAndAlphabetRegEx } from '@logto/core-kit';
 import { z } from 'zod';
 
 import {
@@ -23,9 +23,14 @@ import type {
 } from './verification-code.js';
 import {
   emailIdentifierGuard,
+  emailIdentifierMaxLength,
   emailVerificationCodePayloadGuard,
+  identifierValueMaxLength,
   phoneIdentifierGuard,
+  phoneIdentifierMaxLength,
   phoneVerificationCodePayloadGuard,
+  usernameIdentifierGuard,
+  usernameIdentifierMaxLength,
 } from './verification-code.js';
 import { VerificationType } from './verification-records/verification-type.js';
 
@@ -51,7 +56,7 @@ export type InteractionIdentifier<T extends SignInIdentifier = SignInIdentifier>
 
 export const interactionIdentifierGuard = z.object({
   type: z.nativeEnum(SignInIdentifier),
-  value: z.string(),
+  value: z.string().max(identifierValueMaxLength),
 }) satisfies ToZodObject<InteractionIdentifier>;
 
 export type VerificationCodeSignInIdentifier = SignInIdentifier.Email | SignInIdentifier.Phone;
@@ -235,7 +240,7 @@ export const CreateExperienceApiPayloadGuard = z.object({
 export const updateProfileApiPayloadGuard = z.discriminatedUnion('type', [
   z.object({
     type: z.literal(SignInIdentifier.Username),
-    value: z.string().regex(usernameRegEx),
+    value: usernameIdentifierGuard,
   }),
   z.object({
     type: z.literal('password'),
@@ -266,20 +271,20 @@ export type UpdateProfileApiPayload = z.infer<typeof updateProfileApiPayloadGuar
  * Legacy interaction identifier payload guard
  */
 const usernamePasswordPayloadGuard = z.object({
-  username: z.string().min(1),
+  username: z.string().min(1).max(usernameIdentifierMaxLength),
   password: z.string().min(1),
 });
 
 export type UsernamePasswordPayload = z.infer<typeof usernamePasswordPayloadGuard>;
 
 export const emailPasswordPayloadGuard = z.object({
-  email: z.string().min(1),
+  email: z.string().min(1).max(emailIdentifierMaxLength),
   password: z.string().min(1),
 });
 export type EmailPasswordPayload = z.infer<typeof emailPasswordPayloadGuard>;
 
 export const phonePasswordPayloadGuard = z.object({
-  phone: z.string().min(1),
+  phone: z.string().min(1).max(phoneIdentifierMaxLength),
   password: z.string().min(1),
 });
 export type PhonePasswordPayload = z.infer<typeof phonePasswordPayloadGuard>;
@@ -292,14 +297,14 @@ export type SocialConnectorPayload = z.infer<typeof socialConnectorPayloadGuard>
 
 export const socialEmailPayloadGuard = z.object({
   connectorId: z.string(),
-  email: z.string(),
+  email: z.string().max(emailIdentifierMaxLength),
 });
 
 export type SocialEmailPayload = z.infer<typeof socialEmailPayloadGuard>;
 
 export const socialPhonePayloadGuard = z.object({
   connectorId: z.string(),
-  phone: z.string(),
+  phone: z.string().max(phoneIdentifierMaxLength),
 });
 
 export type SocialPhonePayload = z.infer<typeof socialPhonePayloadGuard>;
@@ -326,9 +331,9 @@ export type IdentifierPayload =
   | SocialEmailPayload;
 
 export const profileGuard = z.object({
-  username: z.string().regex(usernameRegEx).optional(),
-  email: z.string().regex(emailRegEx).optional(),
-  phone: z.string().regex(phoneRegEx).optional(),
+  username: usernameIdentifierGuard.optional(),
+  email: emailIdentifierGuard.optional(),
+  phone: phoneIdentifierGuard.optional(),
   connectorId: z.string().optional(),
   password: z.string().optional(),
 });

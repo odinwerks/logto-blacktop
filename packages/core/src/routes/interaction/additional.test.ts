@@ -2,6 +2,7 @@ import { ConnectorType } from '@logto/connector-kit';
 import {
   defaultMessageRateLimitPolicy,
   demoAppApplicationId,
+  emailIdentifierMaxLength,
   InteractionEvent,
   MfaFactor,
 } from '@logto/schemas';
@@ -201,7 +202,7 @@ describe('interaction routes', () => {
     });
 
     it('should reject an email one character past the cap with 400', async () => {
-      const email = 'a'.repeat(257 - '@logto.io'.length) + '@logto.io';
+      const email = 'a'.repeat(emailIdentifierMaxLength + 1 - '@logto.io'.length) + '@logto.io';
       const response = await sessionRequest.post(path).send({ email });
 
       expect(response.status).toEqual(400);

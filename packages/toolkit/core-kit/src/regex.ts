@@ -1,4 +1,16 @@
-export const emailRegEx = /^\S+@\S+\.\S+$/;
+/**
+ * Validates a full email address. Accepts exactly the same strings as the former
+ * `/^\S+@\S+\.\S+$/`: no whitespace; an `@` with at least one character before it; and, after it,
+ * a `.` with at least one character between the `@` and the dot, and at least one character after
+ * it.
+ *
+ * The pattern is written for linear-time matching: it anchors on the first `@` after the first
+ * character and on the first `.` after the domain's first character, and each quantifier is
+ * followed by a delimiter it cannot consume. The former pattern let `\S+` consume an unbounded
+ * suffix and then backtracked one character at a time, so an anonymous 100 kB identifier blocked
+ * the event loop for seconds (ReDoS).
+ */
+export const emailRegEx = /^\S[^\s@]*@\S[^\s.]*\.\S+$/;
 /** Validates full email address or email domain. */
 export const emailOrEmailDomainRegEx =
   /^(?:[^\s@]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+|@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)$(?![\s\S])/u;

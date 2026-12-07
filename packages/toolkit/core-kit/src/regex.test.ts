@@ -1,6 +1,107 @@
 import { describe, expect, it } from 'vitest';
 
-import { dateRegEx, domainRegEx, emailOrEmailDomainRegEx, isValidCustomTenantId } from './regex.js';
+import {
+  dateRegEx,
+  domainRegEx,
+  emailOrEmailDomainRegEx,
+  emailRegEx,
+  isValidCustomTenantId,
+} from './regex.js';
+
+/** The former quadratic pattern, kept to prove the replacement accepts exactly the same inputs. */
+const legacyEmailRegEx = /^\S+@\S+\.\S+$/;
+
+describe('emailRegEx', () => {
+  it('should accept syntactically valid email addresses', () => {
+    for (const email of [
+      'a@b.c',
+      'foo.bar@example.com',
+      'a@b.c.d',
+      '@@b.c',
+      'a@.b.c',
+      'a@b..c',
+      'a@b.c,d@e.f',
+    ]) {
+      expect(emailRegEx.test(email), email).toBe(true);
+    }
+  });
+
+  it('should reject invalid email addresses', () => {
+    for (const email of [
+      'a@b',
+      'a@.c',
+      'a@b.',
+      '@b.c',
+      'a@',
+      'a b@c.d',
+      'a@b.c\n',
+      '',
+      ' a@b.c',
+    ]) {
+      expect(emailRegEx.test(email), JSON.stringify(email)).toBe(false);
+    }
+  });
+
+  it('should accept exactly the same strings as the legacy pattern', () => {
+    const alphabet = ['a', '@', '.', ' ', '-'];
+
+    const check = (value: string) => {
+      expect(emailRegEx.test(value), JSON.stringify(value)).toBe(legacyEmailRegEx.test(value));
+    };
+
+    const walk = (prefix: string, depth: number) => {
+      check(prefix);
+
+      if (depth === 0) {
+        return;
+      }
+
+      for (const character of alphabet) {
+        walk(prefix + character, depth - 1);
+      }
+    };
+
+    walk('', 5);
+
+    // Deterministic pseudo-random corpus (never `Math.random`, so failures are reproducible).
+    const wide = [...'abcXYZ019@.-_+!#$%&*()[]{}<>/\\,:; \t\n\r', 'é', '😀'];
+    let seed = 0x2f6e_2b1;
+
+    for (let index = 0; index < 20_000; index += 1) {
+      seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+      const length = seed % 31;
+      let value = '';
+
+      for (let position = 0; position < length; position += 1) {
+        seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+        value += wide[seed % wide.length];
+      }
+
+      check(value);
+    }
+  });
+
+  it('should evaluate 100 kB adversarial inputs in linear time', () => {
+    const adversarial = [
+      `a@${'x'.repeat(100_000)}`,
+      `a@${'x'.repeat(100_000)} y`,
+      `a@b${'.'.repeat(100_000)} c`,
+      `${'a'.repeat(100_000)}@`,
+      '@'.repeat(100_000),
+      `a@${'x.'.repeat(50_000)} y`,
+    ];
+
+    for (const value of adversarial) {
+      emailRegEx.test(value); // Warm up the regular expression engine.
+
+      const start = performance.now();
+      emailRegEx.test(value);
+      const elapsed = performance.now() - start;
+
+      expect(elapsed, `${value.slice(0, 8)}... took ${elapsed}ms`).toBeLessThan(50);
+    }
+  });
+});
 
 describe('Regular expressions should work as expected', () => {
   it('should allow valid domains that consists of 3 parts. E.g. foo.bar.com', () => {
