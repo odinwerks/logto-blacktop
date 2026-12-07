@@ -12,6 +12,7 @@ import {
 } from '@logto/schemas';
 
 import RequestError from '#src/errors/RequestError/index.js';
+import { messageSendIpLimit } from '#src/sentinel/message-rate-guard.js';
 import type Libraries from '#src/tenants/Libraries.js';
 import type Queries from '#src/tenants/Queries.js';
 import { sensitiveDataMask } from '#src/utils/sensitive-data.js';
@@ -493,6 +494,45 @@ describe('sendCode parameter passing', () => {
     expect(ctx.appendExceptionHookContext).toHaveBeenCalledWith('Message.RateLimited', {
       action: SentinelActivityAction.VerificationCodeSend,
       recipient: 'spammed@example.com',
+    });
+  });
+
+  it('rejects with 429 when the caller IP is over the per-IP cap (messageSendIpLimit)', async () => {
+    // Both the recipient and the global bucket are under their caps; only the caller's IP is over.
+    // Bucket order in `MessageRateGuard.getBuckets` is recipient, global, IP.
+    mockSentinelActivities.countActivities
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(messageSendIpLimit.maxSends);
+
+    const ctx = {
+      ip: '203.0.113.7',
+      request: { ip: '203.0.113.7' },
+      createLog: jest.fn(() => ({ append: jest.fn().mockImplementation(resolveVoid) })),
+      appendExceptionHookContext: jest.fn(),
+      experienceInteraction: mockExperienceInteraction,
+      emailI18n: {},
+    };
+    const libraries = { passcodes: mockPasscodeLibrary } as unknown as Partial<Libraries>;
+
+    await expect(
+      sendCode({
+        identifier: { type: SignInIdentifier.Email, value: 'fresh@example.com' },
+        interactionEvent: InteractionEvent.SignIn,
+        createVerificationRecord: () => mockCodeVerification,
+        libraries: libraries as unknown as Libraries,
+        queries: mockQueries,
+        ctx: ctx as unknown as ExperienceInteractionRouterContext,
+      })
+    ).rejects.toMatchObject({ code: 'request.message_rate_limited', status: 429 });
+
+    expect(mockSendVerificationCode).not.toHaveBeenCalled();
+    // The IP bucket was actually evaluated alongside the recipient and global buckets.
+    expect(mockSentinelActivities.countActivities).toHaveBeenCalledTimes(3);
+    // The exception hook payload stays {action, recipient}; the caller IP is not exposed to webhooks.
+    expect(ctx.appendExceptionHookContext).toHaveBeenCalledWith('Message.RateLimited', {
+      action: SentinelActivityAction.VerificationCodeSend,
+      recipient: 'fresh@example.com',
     });
   });
 

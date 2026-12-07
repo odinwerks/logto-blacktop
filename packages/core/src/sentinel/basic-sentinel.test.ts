@@ -56,6 +56,14 @@ beforeAll(() => {
   jest.useFakeTimers().setSystemTime(mockedTime);
 });
 
+beforeEach(() => {
+  // Run the transaction body against the same mock so `connection.*` calls are observable, and
+  // count how many transactions `reportActivity` opens.
+  methods.transaction.mockImplementation(async (handler: (connection: unknown) => Promise<unknown>) =>
+    handler(methods)
+  );
+});
+
 afterEach(() => {
   jest.clearAllMocks();
 });
@@ -65,7 +73,7 @@ describe('BasicSentinel -> reportActivity()', () => {
     findDefaultSignInExperienceMock.mockResolvedValue(mockSignInExperience);
   });
 
-  it('should insert an activity', async () => {
+  it('should insert an activity inside the advisory-locked transaction', async () => {
     methods.maybeOne.mockResolvedValueOnce(null);
     methods.oneFirst.mockResolvedValueOnce(0);
 
@@ -73,10 +81,19 @@ describe('BasicSentinel -> reportActivity()', () => {
     const decision = await sentinel.reportActivity(activity);
 
     expect(decision).toStrictEqual([SentinelDecision.Allowed, mockedTime]);
-    expect(methods.query).toHaveBeenCalledTimes(1);
-    expect(methods.query).toHaveBeenCalledWith(
+    expect(methods.transaction).toHaveBeenCalledTimes(1);
+    // The lock must be taken before the decision reads the count, or two concurrent attempts can
+    // both see a sub-threshold count.
+    expect(methods.query).toHaveBeenCalledTimes(2);
+    expect(methods.query.mock.calls[0]?.[0]).toHaveProperty(
+      'sql',
+      expect.stringContaining('pg_advisory_xact_lock')
+    );
+    expect(methods.query).toHaveBeenLastCalledWith(
       expectSqlString('insert into "sentinel_activities"')
     );
+    expect(methods.maybeOne).toHaveBeenCalledTimes(1);
+    expect(methods.oneFirst).toHaveBeenCalledTimes(1);
   });
 
   it('should insert a blocked activity', async () => {
@@ -86,9 +103,33 @@ describe('BasicSentinel -> reportActivity()', () => {
     const activity = createMockActivityReport();
     const decision = await sentinel.reportActivity(activity);
     expect(decision).toEqual([SentinelDecision.Blocked, mockedDefaultBlockedTime]);
-    expect(methods.query).toHaveBeenCalledTimes(1);
-    expect(methods.query).toHaveBeenCalledWith(
+    expect(methods.query).toHaveBeenCalledTimes(2);
+    expect(methods.query).toHaveBeenLastCalledWith(
       expectSqlString('insert into "sentinel_activities"')
+    );
+  });
+
+  it('uses the same lock key for every action in one pool', async () => {
+    methods.maybeOne.mockResolvedValue(null);
+    methods.oneFirst.mockResolvedValue(0);
+
+    await sentinel.reportActivity(createMockActivityReport());
+    await sentinel.reportActivity({
+      ...createMockActivityReport(),
+      action: SentinelActivityAction.VerificationCode,
+    });
+
+    const lockSql = (index: number) =>
+      (methods.query.mock.calls[index * 2]?.[0] as { sql?: string } | undefined)?.sql;
+    expect(lockSql(0)).toBe(lockSql(1));
+    // The key is a bound parameter; it names the pool, not the individual action.
+    expect(methods.query.mock.calls[0]?.[0]).toHaveProperty(
+      'values',
+      expect.arrayContaining([expect.stringContaining(':pooled')])
+    );
+    expect(methods.query.mock.calls[0]?.[0]).toHaveProperty(
+      'values',
+      expect.arrayContaining([expect.stringContaining('baz')])
     );
   });
 });
@@ -225,8 +266,8 @@ describe('BasicSentinel with custom policy', () => {
     const decision = await sentinel.reportActivity(activity);
 
     expect(decision).toStrictEqual([SentinelDecision.Allowed, mockedTime]);
-    expect(methods.query).toHaveBeenCalledTimes(1);
-    expect(methods.query).toHaveBeenCalledWith(
+    expect(methods.query).toHaveBeenCalledTimes(2);
+    expect(methods.query).toHaveBeenLastCalledWith(
       expectSqlString('insert into "sentinel_activities"')
     );
   });
@@ -238,8 +279,8 @@ describe('BasicSentinel with custom policy', () => {
     const activity = createMockActivityReport();
     const decision = await sentinel.reportActivity(activity);
     expect(decision).toEqual([SentinelDecision.Blocked, mockedCustomBlockedTime]);
-    expect(methods.query).toHaveBeenCalledTimes(1);
-    expect(methods.query).toHaveBeenCalledWith(
+    expect(methods.query).toHaveBeenCalledTimes(2);
+    expect(methods.query).toHaveBeenLastCalledWith(
       expectSqlString('insert into "sentinel_activities"')
     );
   });

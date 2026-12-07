@@ -8,7 +8,7 @@ import {
   type Sentinel,
   type SentinelActivityAction,
 } from '@logto/schemas';
-import { PhoneNumberParser } from '@logto/shared';
+import { PhoneNumberParser, generateStandardId } from '@logto/shared';
 import { deduplicate } from '@silverhand/essentials';
 import { sha256 } from 'hash-wasm';
 
@@ -130,6 +130,77 @@ export const canFoldLockoutTargetCase = async (queries: Queries, value: string):
   value.includes('@') || !(await queries.signInExperiences.getUsernameCaseSensitive());
 
 /**
+ * A per-client-IP cap on failed password/verification-code/one-time-token checks, shared by the
+ * actions above.
+ *
+ * @remarks
+ * The sentinel lockout is per identifier, so an attacker spraying random identifiers never trips
+ * it while every guess runs a full password check (existing account) or a full decoy hash (missing
+ * account). This caps the attempts themselves, at the caller rather than at a name the attacker
+ * can vary for free.
+ */
+export const passwordFailureIpLimit = Object.freeze({ windowSeconds: 900, max: 30 });
+
+/**
+ * Consumes one unit of a fixed-window budget keyed by `scope` and `subject`, and reports whether
+ * the caller is over it.
+ *
+ * @remarks
+ * The unit is recorded *before* the count, so two requests that arrive together cannot both read a
+ * count below the cap. That ordering is also why a rejected request still counts: the alternative
+ * is a check window an attacker can poll from several connections without ever being counted.
+ *
+ * Fails open. This is a best-effort abuse brake, not an authorization check; a database fault must
+ * not lock every user out of signing in.
+ */
+export const consumeRateBudget = async ({
+  queries,
+  scope,
+  subject,
+  action,
+  windowSeconds,
+  max,
+  record,
+}: {
+  queries: Queries;
+  scope: string;
+  subject: string;
+  action: SentinelActivityAction;
+  windowSeconds: number;
+  max: number;
+  /** Whether this attempt consumes budget (all attempts) or only reads it (none recorded yet). */
+  record: boolean;
+}): Promise<boolean> => {
+  try {
+    const targetHash = await sha256(`rate-limit:${scope}:${subject}`);
+
+    if (record) {
+      await queries.sentinelActivities.insertActivity({
+        id: generateStandardId(),
+        targetType: SentinelActivityTargetType.User,
+        targetHash,
+        action,
+        actionResult: SentinelActionResult.Success,
+        payload: {},
+        decision: SentinelDecision.Allowed,
+      });
+    }
+
+    const count = await queries.sentinelActivities.countActivities({
+      targetType: SentinelActivityTargetType.User,
+      targetHash,
+      action,
+      windowSeconds,
+    });
+
+    // With `record` the just-inserted row is already counted, so the cap is `max + 1` attempts.
+    return record ? count > max : count >= max;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Applies a sentinel guard to a verification promise.
  *
  * @remarks
@@ -151,7 +222,9 @@ export async function withSentinel<T>(
     identifier,
     payload,
   }: {
-    ctx: WithI18nContext & WithHookContext;
+    // `ip` is optional so library-level callers and tests can pass a bare i18n/hook context; the
+    // per-IP budget below is simply skipped when it is absent.
+    ctx: WithI18nContext & WithHookContext & { ip?: string };
     sentinel: Sentinel;
     queries: Queries;
     action: SentinelActivityAction;
@@ -180,6 +253,26 @@ export async function withSentinel<T>(
     actionResult,
     payload,
   });
+
+  // Per-IP budget, beyond the per-identifier lockout above. Checked for successes too: answering
+  // differently based on the verification result would tell a caller which identifiers exist.
+  if (ctx.ip) {
+    const overIpBudget = await consumeRateBudget({
+      queries,
+      scope: 'verification-failures',
+      subject: `ip:${ctx.ip}`,
+      action,
+      windowSeconds: passwordFailureIpLimit.windowSeconds,
+      max: passwordFailureIpLimit.max,
+      // Only failed checks consume budget; a successful sign-in is not abuse and must not spend
+      // the allowance of whoever shares the caller's address.
+      record: Boolean(error),
+    });
+
+    if (overIpBudget) {
+      throw new RequestError({ code: 'request.rate_limited', status: 429 });
+    }
+  }
 
   if (decision === SentinelDecision.Blocked) {
     // Reported as typed, not as keyed — admins need to see the spelling that tripped the lockout.

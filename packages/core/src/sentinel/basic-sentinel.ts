@@ -80,7 +80,23 @@ export default class BasicSentinel extends Sentinel {
     }
   }
 
-  protected insertActivity = buildInsertIntoWithPool(this.pool)(SentinelActivities);
+  /**
+   * The advisory-lock key that serializes decisions for one target.
+   *
+   * @remarks
+   * Keyed on the action *pool* rather than the action itself, because pooled actions (password,
+   * verification code, one-time token) share one threshold; keying on the action would let a
+   * concurrent password and code attempt each read the same sub-threshold count.
+   */
+  static getLockKey({
+    targetType,
+    targetHash,
+    action,
+  }: Pick<ActivityReport, 'targetType' | 'targetHash' | 'action'>): string {
+    const pool = BasicSentinel.pooledActionSet.has(action) ? 'pooled' : action;
+
+    return `sentinel:${targetType}:${targetHash}:${pool}`;
+  }
 
   /**
    * Init a basic sentinel with the given pool that has at least the access to the tenant-level
@@ -103,6 +119,11 @@ export default class BasicSentinel extends Sentinel {
    *
    * Regardless of the decision, the activity will be recorded in the database.
    *
+   * @remarks
+   * The decision and its record run in one transaction holding a per-target advisory lock. Without
+   * it, concurrent attempts each read a count below the threshold and all insert, so a burst of
+   * guesses can overshoot `maxAttempts` instead of locking out at it.
+   *
    * @param activity The activity to report.
    * @returns The decision made by the sentinel.
    * @throws {Error} If the action is not supported.
@@ -111,16 +132,23 @@ export default class BasicSentinel extends Sentinel {
   async reportActivity(activity: ActivityReport): Promise<SentinelDecisionTuple> {
     BasicSentinel.assertAction(activity.action);
 
-    const [decision, decisionExpiresAt] = await this.decide(activity);
+    const lockKey = BasicSentinel.getLockKey(activity);
 
-    await this.insertActivity({
-      id: generateStandardId(),
-      ...activity,
-      decision,
-      decisionExpiresAt,
+    return this.pool.transaction(async (connection) => {
+      // Transaction-scoped: released when the transaction ends, including on the throw below.
+      await connection.query(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+
+      const [decision, decisionExpiresAt] = await this.decide(activity, connection);
+
+      await buildInsertIntoWithPool(connection)(SentinelActivities)({
+        id: generateStandardId(),
+        ...activity,
+        decision,
+        decisionExpiresAt,
+      });
+
+      return [decision, decisionExpiresAt];
     });
-
-    return [decision, decisionExpiresAt];
   }
 
   /**
@@ -135,10 +163,11 @@ export default class BasicSentinel extends Sentinel {
    * verification-code sign-in) and cross-factor lockouts (e.g. WebAuthn lockouts blocking TOTP).
    */
   protected async isBlocked(
-    query: Pick<SentinelActivity, 'targetType' | 'targetHash' | 'action'>
+    query: Pick<SentinelActivity, 'targetType' | 'targetHash' | 'action'>,
+    connection: CommonQueryMethods = this.pool
   ): Promise<Nullable<SentinelDecisionTuple>> {
     const actionArray = BasicSentinel.getActionArray(query.action);
-    const blocked = await this.pool.maybeOne<Pick<SentinelActivity, 'decisionExpiresAt'>>(sql`
+    const blocked = await connection.maybeOne<Pick<SentinelActivity, 'decisionExpiresAt'>>(sql`
       select ${fields.decisionExpiresAt} from ${table}
       where ${fields.targetType} = ${query.targetType}
         and ${fields.targetHash} = ${query.targetHash}
@@ -165,9 +194,10 @@ export default class BasicSentinel extends Sentinel {
   }
 
   protected async decide(
-    query: Pick<SentinelActivity, 'targetType' | 'targetHash' | 'action' | 'actionResult'>
+    query: Pick<SentinelActivity, 'targetType' | 'targetHash' | 'action' | 'actionResult'>,
+    connection: CommonQueryMethods = this.pool
   ): Promise<SentinelDecisionTuple> {
-    const blocked = await this.isBlocked(query);
+    const blocked = await this.isBlocked(query, connection);
 
     if (blocked) {
       return blocked;
@@ -177,7 +207,7 @@ export default class BasicSentinel extends Sentinel {
     // Postgres returns a bigint for count(*), which Slonik surfaces as a string. Convert it to a
     // number so the threshold arithmetic below is numeric rather than string concatenation.
     const failedAttempts = Number(
-      await this.pool.oneFirst<string>(sql`
+      await connection.oneFirst<string>(sql`
         select count(*) from ${table}
         where ${fields.targetType} = ${query.targetType}
           and ${fields.targetHash} = ${query.targetHash}

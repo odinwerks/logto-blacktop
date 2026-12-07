@@ -1,6 +1,6 @@
 import { TemplateType } from '@logto/connector-kit';
-import { SignInIdentifier } from '@logto/schemas';
-import { pickDefault } from '@logto/shared/esm';
+import { SentinelActivityAction, SignInIdentifier } from '@logto/schemas';
+import { createMockUtils, pickDefault } from '@logto/shared/esm';
 
 import koaEmailI18n from '#src/middleware/koa-email-i18n.js';
 import type { ManagementApiRouter } from '#src/routes/types.js';
@@ -11,6 +11,20 @@ import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
+const { mockEsmWithActual } = createMockUtils(jest);
+
+// Stub the guard so the route test can assert the options it receives; `send` still runs.
+const { withMessageRateGuard } = await mockEsmWithActual(
+  '#src/sentinel/message-rate-guard.js',
+  () => ({
+    // The route builds a guard before calling the wrapper; the build is irrelevant when the
+    // wrapper itself is stubbed.
+    buildMessageRateGuard: jest.fn(async () => ({})),
+    withMessageRateGuard: jest.fn(
+      async (_guard: unknown, _options: unknown, send: () => Promise<unknown>) => send()
+    ),
+  })
+);
 
 // Georgian (`ka`) is not a built-in Logto language and is not configured as a custom language
 // in these tests, so an unsupported body `locale` falls back to the request-context locale.
@@ -89,6 +103,25 @@ describe('POST /verifications/verification-code length caps', () => {
     expect(response.status).toEqual(400);
     expect(createPasscode).not.toHaveBeenCalled();
     expect(sendPasscode).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /verifications/verification-code rate guard ip', () => {
+  it('passes the caller IP to the message rate guard', async () => {
+    const response = await verificationRequest
+      .post('/verifications/verification-code')
+      .send({ identifier: phoneIdentifier() });
+
+    expect(response.status).toEqual(201);
+    expect(withMessageRateGuard).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: SentinelActivityAction.VerificationCodeSend,
+        recipient: '8613123456789',
+        ip: expect.stringMatching(/\S/),
+      }),
+      expect.any(Function)
+    );
   });
 });
 

@@ -82,6 +82,23 @@ describe('me verification code routes', () => {
       );
     });
 
+    it('should reject an address list instead of counting it as one recipient', async () => {
+      const response = await meRequest
+        .post('/verification-codes')
+        .send({ email: 'a@x.com,b@y.com' });
+      expect(response.status).toEqual(400);
+      expect(createPasscode).not.toHaveBeenCalled();
+      expect(sendPasscode).not.toHaveBeenCalled();
+    });
+
+    it('should reject an email longer than the identifier cap', async () => {
+      const response = await meRequest
+        .post('/verification-codes')
+        .send({ email: `${'a'.repeat(120)}@example.com` });
+      expect(response.status).toEqual(400);
+      expect(sendPasscode).not.toHaveBeenCalled();
+    });
+
     it('should pass region-tagged locale through verbatim', async () => {
       const response = await meRequest.post('/verification-codes').send({ email, locale: 'ka-GE' });
       expect(response.status).toEqual(204);

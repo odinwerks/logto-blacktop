@@ -1,5 +1,10 @@
 import { usernameRegEx } from '@logto/core-kit';
-import { InteractionEvent, SignInIdentifier, VerificationType } from '@logto/schemas';
+import {
+  InteractionEvent,
+  SentinelActivityAction,
+  SignInIdentifier,
+  VerificationType,
+} from '@logto/schemas';
 import { Action } from '@logto/schemas/lib/types/log/interaction.js';
 import type Router from 'koa-router';
 import { z } from 'zod';
@@ -9,6 +14,7 @@ import koaGuard from '#src/middleware/koa-guard.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
 import assertThat from '#src/utils/assert-that.js';
 
+import { consumeRateBudget } from '../classes/libraries/sentinel-guard.js';
 import { NewPasswordIdentityVerification } from '../classes/verifications/new-password-identity-verification.js';
 import { experienceRoutes } from '../const.js';
 import koaExperienceVerificationsAuditLog from '../middleware/koa-experience-verifications-audit-log.js';
@@ -28,7 +34,7 @@ export default function newPasswordIdentityVerificationRoutes<
         }),
         password: z.string(),
       }),
-      status: [200, 400, 422],
+      status: [200, 400, 422, 429],
       response: z.object({
         verificationId: z.string(),
       }),
@@ -54,6 +60,33 @@ export default function newPasswordIdentityVerificationRoutes<
           password,
         },
       });
+
+      // Registration hashes an attacker-supplied password (`createPasswordDigest`) for an account
+      // that does not exist yet, so there is no stored hash to slow the caller down and no
+      // per-identifier lockout to trip. Gate the hashing itself, per caller and per tenant, before
+      // it runs.
+      const budgets = [
+        { subject: `ip:${ctx.ip}`, max: 20 },
+        // A tenant-wide backstop that survives an attacker rotating source addresses.
+        { subject: 'global', max: 500 },
+      ];
+
+      for (const { subject, max } of budgets) {
+        const overBudget = await consumeRateBudget({
+          queries,
+          scope: 'new-password-identity',
+          subject,
+          action: SentinelActivityAction.Password,
+          windowSeconds: 3600,
+          max,
+          record: true,
+        });
+
+        assertThat(
+          !overBudget,
+          new RequestError({ code: 'request.rate_limited', status: 429 })
+        );
+      }
 
       const newPasswordIdentityVerification = NewPasswordIdentityVerification.create(
         libraries,

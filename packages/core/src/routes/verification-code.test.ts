@@ -1,4 +1,5 @@
 import { TemplateType } from '@logto/connector-kit';
+import { SentinelActivityAction } from '@logto/schemas';
 import { createMockUtils, pickDefault } from '@logto/shared/esm';
 
 import { MockTenant } from '#src/test-utils/tenant.js';
@@ -6,6 +7,19 @@ import { createRequester } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
 const { mockEsmWithActual } = createMockUtils(jest);
+
+// Stub the guard so the route test can assert the options it receives; `send` still runs.
+const { withMessageRateGuard } = await mockEsmWithActual(
+  '#src/sentinel/message-rate-guard.js',
+  () => ({
+    // The route builds a guard before calling the wrapper; the build is irrelevant when the
+    // wrapper itself is stubbed.
+    buildMessageRateGuard: jest.fn(async () => ({})),
+    withMessageRateGuard: jest.fn(
+      async (_guard: unknown, _options: unknown, send: () => Promise<unknown>) => send()
+    ),
+  })
+);
 
 const passcodeLibraries = await mockEsmWithActual('#src/libraries/passcode.js', () => ({
   createPasscode: jest.fn(),
@@ -42,6 +56,22 @@ describe('Generic verification code flow triggered by management API', () => {
     expect(response.status).toEqual(204);
     expect(createPasscode).toBeCalledWith(undefined, type, { email });
     expect(sendPasscode).toBeCalled();
+  });
+
+  test('POST /verification-codes passes the caller IP to the message rate guard', async () => {
+    const email = 'test@abc.com';
+    const response = await verificationCodeRequest.post('/verification-codes').send({ email });
+    expect(response.status).toEqual(204);
+    // The guard must receive a non-empty caller IP so the per-IP cap applies on this route too.
+    expect(withMessageRateGuard).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: SentinelActivityAction.VerificationCodeSend,
+        recipient: email,
+        ip: expect.stringMatching(/\S/),
+      }),
+      expect.any(Function)
+    );
   });
 
   test('POST /verification-codes with phone number should not throw', async () => {

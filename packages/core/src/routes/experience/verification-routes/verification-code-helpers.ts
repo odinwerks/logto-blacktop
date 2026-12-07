@@ -203,6 +203,8 @@ export const sendCode = async ({
     await buildMessageRateGuard(queries),
     {
       ...messageRateLimit,
+      // `ctx.ip` is Koa's alias for `ctx.request.ip`; enables the per-IP cap on this anonymous path.
+      ip: ctx.ip,
       onRateLimited: () => {
         ctx.appendExceptionHookContext('Message.RateLimited', messageRateLimit);
       },

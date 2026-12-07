@@ -1,6 +1,5 @@
 import { TemplateType } from '@logto/connector-kit';
-import { emailRegEx } from '@logto/core-kit';
-import { SentinelActivityAction } from '@logto/schemas';
+import { SentinelActivityAction, emailIdentifierGuard } from '@logto/schemas';
 import { object, string } from 'zod';
 
 import koaGuard from '#src/middleware/koa-guard.js';
@@ -30,7 +29,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
   router.post(
     '/verification-codes',
     koaGuard({
-      body: object({ email: string().regex(emailRegEx), locale: string().optional() }),
+      body: object({ email: emailIdentifierGuard, locale: string().optional() }),
     }),
     async (ctx, next) => {
       const { locale: bodyLocale, ...payload } = ctx.guard.body;
@@ -56,6 +55,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
         {
           action: SentinelActivityAction.VerificationCodeSend,
           recipient: ctx.guard.body.email,
+          ip: ctx.ip,
         },
         send
       );
@@ -70,7 +70,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
     '/verification-codes/verify',
     koaGuard({
       body: object({
-        email: string().regex(emailRegEx),
+        email: emailIdentifierGuard,
         verificationCode: string().min(1),
       }),
     }),

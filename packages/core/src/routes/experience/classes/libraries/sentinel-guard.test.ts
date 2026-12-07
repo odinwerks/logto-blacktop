@@ -16,6 +16,7 @@ import type Queries from '#src/tenants/Queries.js';
 
 import {
   canFoldLockoutTargetCase,
+  consumeRateBudget,
   getLockoutTargetCandidates,
   withSentinel,
 } from './sentinel-guard.js';
@@ -369,5 +370,189 @@ describe('canFoldLockoutTargetCase', () => {
   it('folds a non-email when the policy is case-insensitive', async () => {
     // `Alice` and `alice` are the same account there, so folding cannot reach a second one.
     await expect(canFoldLockoutTargetCase(buildQueries(false), 'Alice')).resolves.toBe(true);
+  });
+});
+
+describe('consumeRateBudget', () => {
+  const buildBudgetQueries = (count: number, insert = async () => undefined) => {
+    const queries = {
+      sentinelActivities: {
+        insertActivity: jest.fn(insert),
+        countActivities: jest.fn(async () => count),
+      },
+    } as unknown as Queries;
+
+    return queries;
+  };
+
+  const runBudget = (queries: Queries, record: boolean) =>
+    consumeRateBudget({
+      queries,
+      scope: 'test-scope',
+      subject: 'ip:203.0.113.7',
+      action: SentinelActivityAction.Password,
+      windowSeconds: 900,
+      max: 3,
+      record,
+    });
+
+  it('records before counting, so concurrent calls cannot all pass', async () => {
+    const calls: string[] = [];
+    const queries = {
+      sentinelActivities: {
+        insertActivity: jest.fn(async () => {
+          calls.push('insert');
+        }),
+        countActivities: jest.fn(async () => {
+          calls.push('count');
+
+          return 1;
+        }),
+      },
+    } as unknown as Queries;
+
+    await runBudget(queries, true);
+
+    expect(calls).toEqual(['insert', 'count']);
+  });
+
+  it('is over budget only when the just-recorded attempt exceeds the cap', async () => {
+    await expect(runBudget(buildBudgetQueries(3), true)).resolves.toBe(false);
+    await expect(runBudget(buildBudgetQueries(4), true)).resolves.toBe(true);
+  });
+
+  it('is over budget at the cap when only reading', async () => {
+    await expect(runBudget(buildBudgetQueries(2), false)).resolves.toBe(false);
+    await expect(runBudget(buildBudgetQueries(3), false)).resolves.toBe(true);
+  });
+
+  it('keys different subjects and scopes independently', async () => {
+    const queries = buildBudgetQueries(0);
+    const budget = (scope: string, subject: string) =>
+      consumeRateBudget({
+        queries,
+        scope,
+        subject,
+        action: SentinelActivityAction.Password,
+        windowSeconds: 900,
+        max: 3,
+        record: true,
+      });
+
+    await budget('scope-a', 'ip:1.1.1.1');
+    await budget('scope-b', 'ip:1.1.1.1');
+    await budget('scope-a', 'ip:2.2.2.2');
+
+    const hashes = (queries.sentinelActivities.insertActivity as jest.Mock).mock.calls.map(
+      (call) => call[0].targetHash as string
+    );
+
+    expect(new Set(hashes).size).toBe(3);
+  });
+
+  it('fails open when the database throws', async () => {
+    const queries = {
+      sentinelActivities: {
+        insertActivity: jest.fn(async () => {
+          throw new Error('db down');
+        }),
+        countActivities: jest.fn(async () => {
+          throw new Error('db down');
+        }),
+      },
+    } as unknown as Queries;
+
+    await expect(runBudget(queries, true)).resolves.toBe(false);
+  });
+});
+
+describe('withSentinel per-IP budget', () => {
+  const identifier = { type: SignInIdentifier.Email, value: 'victim@example.com' } as const;
+
+  const buildIpContext = (ip?: string) => {
+    const ctx = buildContext() as WithI18nContext & WithHookContext;
+    // `ip` comes from Koa's context; the test build has no server, so supply it.
+    Object.assign(ctx, { ip });
+
+    return ctx;
+  };
+
+  const buildBudgetQueries = (count: number) => {
+    const queries = buildQueries(true) as Queries;
+    Object.assign(queries, {
+      sentinelActivities: {
+        insertActivity: jest.fn(),
+        countActivities: jest.fn(async () => count),
+      },
+    });
+
+    return queries;
+  };
+
+  it('rejects with 429 when the client IP is over budget, even on success', async () => {
+    await expect(
+      withSentinel(
+        {
+          ctx: buildIpContext('203.0.113.7'),
+          sentinel: new CapturingSentinel(),
+          queries: buildBudgetQueries(31),
+          action: SentinelActivityAction.Password,
+          identifier,
+          payload: {},
+        },
+        Promise.resolve('verified')
+      )
+    ).rejects.toMatchObject({ code: 'request.rate_limited', status: 429 });
+  });
+
+  it('records a failure but not a success against the IP budget', async () => {
+    const failedQueries = buildBudgetQueries(0);
+    await expect(
+      withSentinel(
+        {
+          ctx: buildIpContext('203.0.113.7'),
+          sentinel: new CapturingSentinel(),
+          queries: failedQueries,
+          action: SentinelActivityAction.Password,
+          identifier,
+          payload: {},
+        },
+        Promise.reject(new Error('wrong password'))
+      )
+    ).rejects.toThrow('wrong password');
+    expect(failedQueries.sentinelActivities.insertActivity).toHaveBeenCalledTimes(1);
+
+    const successQueries = buildBudgetQueries(0);
+    await withSentinel(
+      {
+        ctx: buildIpContext('203.0.113.7'),
+        sentinel: new CapturingSentinel(),
+        queries: successQueries,
+        action: SentinelActivityAction.Password,
+        identifier,
+        payload: {},
+      },
+      Promise.resolve('verified')
+    );
+    expect(successQueries.sentinelActivities.insertActivity).not.toHaveBeenCalled();
+  });
+
+  it('does not consult the IP budget when the context has no ip (non-HTTP callers)', async () => {
+    const queries = buildBudgetQueries(999);
+
+    await expect(
+      withSentinel(
+        {
+          ctx: buildContext(),
+          sentinel: new CapturingSentinel(),
+          queries,
+          action: SentinelActivityAction.Password,
+          identifier,
+          payload: {},
+        },
+        Promise.resolve('verified')
+      )
+    ).resolves.toBe('verified');
+    expect(queries.sentinelActivities.countActivities).not.toHaveBeenCalled();
   });
 });

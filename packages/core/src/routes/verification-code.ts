@@ -36,7 +36,7 @@ export default function verificationCodeRoutes<T extends ManagementApiRouter>(
 
       await withMessageRateGuard(
         await buildMessageRateGuard(queries),
-        { action: SentinelActivityAction.VerificationCodeSend, recipient },
+        { action: SentinelActivityAction.VerificationCodeSend, recipient, ip: ctx.ip },
         send
       );
 
