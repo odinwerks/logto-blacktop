@@ -81,7 +81,7 @@ const additionalTags = Object.freeze(
  * Fall back to a relative URL when the origin is unavailable (i.e. the request `Host` header is
  * malformed), so the document keeps resolving against the host it was fetched from.
  */
-const buildServerUrl = (origin: string | undefined): string =>
+export const buildServerUrl = (origin: string | undefined): string =>
   EnvSet.values.isCloud ? 'https://[tenant_id].logto.app/' : (origin ?? '/');
 
 export const buildManagementApiBaseDocument = (

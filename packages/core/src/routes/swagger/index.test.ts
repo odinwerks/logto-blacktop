@@ -8,9 +8,10 @@ import { number, object, string } from 'zod';
 
 import koaGuard from '#src/middleware/koa-guard.js';
 import koaPagination from '#src/middleware/koa-pagination.js';
+import { type OpenApiContext } from '#src/routes/swagger/utils/cached-document.js';
 import type { AnonymousRouter } from '#src/routes/types.js';
 
-const { default: swaggerRoutes } = await import('./index.js');
+const { default: swaggerRoutes, buildSwaggerDocument } = await import('./index.js');
 const { assembleSwaggerDocument } = await import('./utils/documents.js');
 const { paginationParameters } = await import('./utils/parameters.js');
 
@@ -318,6 +319,33 @@ describe('GET /swagger.json', () => {
       },
     });
   });
+
+  it('should serve a byte-identical document on repeated requests', async () => {
+    const routers = [mockRouter, testRouter];
+    const swaggerRequest = createSwaggerRequest(routers);
+    const origin = 'http://logto.test';
+    const expected = JSON.stringify(
+      await buildSwaggerDocument(routers, origin, {} as OpenApiContext)
+    );
+
+    const first = await swaggerRequest.get('/swagger.json').set('Host', 'logto.test');
+    const second = await swaggerRequest.get('/swagger.json').set('Host', 'logto.test');
+
+    expect(first.status).toEqual(200);
+    expect(second.status).toEqual(200);
+    expect(first.text).toEqual(expected);
+    expect(second.text).toEqual(expected);
+    expect(first.headers['content-type']).toMatch(/application\/json; charset=utf-8/);
+    expect(second.headers['content-type']).toMatch(/application\/json; charset=utf-8/);
+
+    const notModified = await swaggerRequest
+      .get('/swagger.json')
+      .set('Host', 'logto.test')
+      .set('If-None-Match', String(second.headers.etag));
+
+    expect(notModified.status).toEqual(304);
+    expect(notModified.text).toBeFalsy();
+  }, 120_000);
 
   it('should not duplicate required fields when supplementing request body schema metadata', async () => {
     const supplement = JSON.parse(
