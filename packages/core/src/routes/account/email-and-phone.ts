@@ -17,7 +17,7 @@ import assertThat from '../../utils/assert-that.js';
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import { assertSecondFactorVerifiedIfMfaEnrolled } from './utils/identity-verification.js';
 
 export default function emailAndPhoneRoutes<T extends UserRouter>(...args: RouterInitArgs<T>) {
   const [router, { queries, libraries }] = args;
@@ -42,7 +42,6 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { email, newIdentifierVerificationRecordId } = ctx.guard.body;
       const { fields } = ctx.accountCenter;
       assertThat(
@@ -52,6 +51,9 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
 
       assertThat(scopes.has(UserScope.Email), 'auth.unauthorized');
       await assertFirstPartyClient(queries, clientId);
+
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       // Validate email blocklist policy
       const { emailBlocklistPolicy } = await findDefaultSignInExperience();
@@ -86,7 +88,6 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { fields } = ctx.accountCenter;
       assertThat(
         fields.email === AccountCenterControlValue.Edit,
@@ -96,10 +97,10 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
       assertThat(scopes.has(UserScope.Email), 'auth.unauthorized');
       await assertFirstPartyClient(queries, clientId);
 
-      const [user, ssoIdentities] = await Promise.all([
-        findUserById(userId),
-        userSsoIdentities.findUserSsoIdentitiesByUserId(userId),
-      ]);
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
+      const ssoIdentities = await userSsoIdentities.findUserSsoIdentitiesByUserId(userId);
       assertUserHasRemainingIdentifier(user, { primaryEmail: null }, ssoIdentities.length);
 
       const updatedUser = await updateUserById(userId, { primaryEmail: null });
@@ -123,7 +124,6 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { phone, newIdentifierVerificationRecordId } = ctx.guard.body;
       const { fields } = ctx.accountCenter;
       assertThat(
@@ -133,6 +133,9 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
 
       assertThat(scopes.has(UserScope.Phone), 'auth.unauthorized');
       await assertFirstPartyClient(queries, clientId);
+
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       // Check new identifier
       const newVerificationRecord = await buildVerificationRecordByIdAndType({
@@ -163,7 +166,6 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { fields } = ctx.accountCenter;
       assertThat(
         fields.phone === AccountCenterControlValue.Edit,
@@ -173,10 +175,10 @@ export default function emailAndPhoneRoutes<T extends UserRouter>(...args: Route
       assertThat(scopes.has(UserScope.Phone), 'auth.unauthorized');
       await assertFirstPartyClient(queries, clientId);
 
-      const [user, ssoIdentities] = await Promise.all([
-        findUserById(userId),
-        userSsoIdentities.findUserSsoIdentitiesByUserId(userId),
-      ]);
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
+      const ssoIdentities = await userSsoIdentities.findUserSsoIdentitiesByUserId(userId);
       assertUserHasRemainingIdentifier(user, { primaryPhone: null }, ssoIdentities.length);
 
       const updatedUser = await updateUserById(userId, { primaryPhone: null });

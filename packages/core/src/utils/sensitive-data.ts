@@ -53,14 +53,16 @@ const isSensitiveDataKey = (key: string, value: unknown) => {
 };
 
 /**
- * Logto stores backup codes next to `type: 'BackupCode'`: generated lists under `codes`, and the
- * code being verified under `code`. Other `code` and `codes` keys, such as ones in custom data,
- * identity provider profiles, or error payloads, stay readable.
+ * Logto stores MFA verification codes next to `type: 'BackupCode'` or `type: 'Totp'`: generated
+ * backup code lists under `codes`, and the code being verified under `code`. Other `code` and
+ * `codes` keys, such as ones in custom data, identity provider profiles, or error payloads, stay
+ * readable.
  */
-const backupCodeDataKeys = new Set(['code', 'codes']);
+const mfaCodeDataKeys = new Set(['code', 'codes']);
+const mfaCodeFactorTypes = new Set<unknown>([MfaFactor.BackupCode, MfaFactor.TOTP]);
 
-const isBackupCodeData = (key: string, record: Record<string, unknown>) =>
-  backupCodeDataKeys.has(normalizeSensitiveDataKey(key)) && record.type === MfaFactor.BackupCode;
+const isMfaCodeData = (key: string, record: Record<string, unknown>) =>
+  mfaCodeDataKeys.has(normalizeSensitiveDataKey(key)) && mfaCodeFactorTypes.has(record.type);
 
 export const sanitizeSensitiveDataRecord = (
   value: Record<string, unknown>
@@ -76,7 +78,7 @@ export const sanitizeSensitiveDataRecord = (
       return [
         [
           sanitizedKey,
-          isSensitiveDataKey(sanitizedKey, element) || isBackupCodeData(sanitizedKey, value)
+          isSensitiveDataKey(sanitizedKey, element) || isMfaCodeData(sanitizedKey, value)
             ? sensitiveDataMask
             : sanitizeSensitiveData(element),
         ],
@@ -101,11 +103,13 @@ const sanitizeSensitiveData = (value: unknown): unknown => {
 };
 
 /**
- * Backup-code log entries name the factor in the key, e.g.
- * `Interaction.SignIn.Verification.BackupCode.Submit`. A `code` appended to their `payload` is the
- * submitted backup code, which the record-shape rule above cannot detect, so mask it by key.
+ * MFA code log entries name the factor in the key, e.g.
+ * `Interaction.SignIn.Verification.BackupCode.Submit` or
+ * `Interaction.SignIn.Verification.Totp.Submit`. A `code` appended to their `payload` is the
+ * submitted MFA code, which the record-shape rule above cannot detect, so mask it by key.
  */
-const isBackupCodeLogKey = (key: string) => key.includes('.BackupCode.');
+const isMfaCodeLogKey = (key: string) =>
+  key.includes('.BackupCode.') || key.includes('.Totp.');
 
 /**
  * Reapply reserved fields after canonicalizing catch-all keys, so inputs such as `\0key` cannot
@@ -121,7 +125,7 @@ export const sanitizeLogContextPayload = ({
   const { payload: appendedPayload } = sanitizedRecord;
 
   if (
-    !isBackupCodeLogKey(sanitizedKey) ||
+    !isMfaCodeLogKey(sanitizedKey) ||
     !isRecord(appendedPayload) ||
     !('code' in appendedPayload)
   ) {

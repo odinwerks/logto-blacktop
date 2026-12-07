@@ -12,6 +12,10 @@ import { createContextWithRouteParameters } from '#src/utils/test-utils.js';
 const { jest } = import.meta;
 const { mockEsmWithActual } = createMockUtils(jest);
 
+const verifyAuthenticationResponse = jest
+  .fn()
+  .mockResolvedValue({ verified: true, authenticationInfo: { newCounter: 2 } });
+
 // Mock the underlying @simplewebauthn/server to return successful verification
 await mockEsmWithActual('@simplewebauthn/server', () => ({
   generateRegistrationOptions: jest.fn().mockResolvedValue({ challenge: 'challenge' }),
@@ -28,9 +32,7 @@ await mockEsmWithActual('@simplewebauthn/server', () => ({
   generateAuthenticationOptions: jest
     .fn()
     .mockResolvedValue({ challenge: 'auth-challenge', allowCredentials: [] }),
-  verifyAuthenticationResponse: jest
-    .fn()
-    .mockResolvedValue({ verified: true, authenticationInfo: { newCounter: 2 } }),
+  verifyAuthenticationResponse,
 }));
 
 const { WebAuthnVerification, SignInPasskeyVerification } = await import(
@@ -164,6 +166,90 @@ describe('WebAuthnVerification', () => {
           }),
         ],
       });
+    });
+
+    it('should forward webauthnRelatedOrigins from AccountCenter to verifyAuthenticationResponse', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserWebAuthnMfaVerification],
+      });
+      findDefaultAccountCenter.mockResolvedValueOnce({
+        webauthnRelatedOrigins: ['https://app.example.com', 'https://dashboard.example.com'],
+      });
+
+      const ctx: WithLogContext = {
+        ...createContextWithRouteParameters({
+          url: '/path',
+          encrypted: true,
+          host: rpId,
+        }),
+        ...createMockLogContext(),
+        URL: new URL(`https://${rpId}/path`),
+      } as unknown as WithLogContext;
+
+      const verification = new WebAuthnVerification(tenant.libraries, tenant.queries, {
+        id: 'v-id',
+        userId,
+        type: VerificationType.WebAuthn,
+        verified: false,
+        authenticationChallenge: 'auth-challenge',
+      });
+
+      await verification.verifyWebAuthnAuthentication(ctx, {
+        ...mockWebAuthnVerificationPayload,
+        id: mockUserWebAuthnMfaVerification.credentialId,
+      });
+
+      expect(verifyAuthenticationResponse).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expectedOrigin: [
+            'https://example.com',
+            'https://app.example.com',
+            'https://dashboard.example.com',
+          ],
+          expectedRPID: rpId,
+          expectedChallenge: 'auth-challenge',
+        })
+      );
+    });
+
+    it('should fall back to request origin when default AccountCenter does not exist', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserWebAuthnMfaVerification],
+      });
+      findDefaultAccountCenter.mockRejectedValueOnce(
+        new RequestError({ code: 'entity.not_exists_with_id', status: 404 })
+      );
+
+      const ctx: WithLogContext = {
+        ...createContextWithRouteParameters({
+          url: '/path',
+          encrypted: true,
+          host: rpId,
+        }),
+        ...createMockLogContext(),
+        URL: new URL(`https://${rpId}/path`),
+      } as unknown as WithLogContext;
+
+      const verification = new WebAuthnVerification(tenant.libraries, tenant.queries, {
+        id: 'v-id',
+        userId,
+        type: VerificationType.WebAuthn,
+        verified: false,
+        authenticationChallenge: 'auth-challenge',
+      });
+
+      await verification.verifyWebAuthnAuthentication(ctx, {
+        ...mockWebAuthnVerificationPayload,
+        id: mockUserWebAuthnMfaVerification.credentialId,
+      });
+
+      expect(verifyAuthenticationResponse).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expectedOrigin: ['https://example.com'],
+        })
+      );
     });
   });
 });

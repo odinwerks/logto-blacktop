@@ -12,6 +12,7 @@ import { generateBackupCodes } from '#src/libraries/verification-helpers/backup-
 import type Libraries from '#src/tenants/Libraries.js';
 import type Queries from '#src/tenants/Queries.js';
 import assertThat from '#src/utils/assert-that.js';
+import { sensitiveDataMask } from '#src/utils/sensitive-data.js';
 
 import { type MfaVerificationRecord } from './verification-record.js';
 
@@ -101,6 +102,16 @@ export class BackupCodeVerification implements MfaVerificationRecord<Verificatio
     assertThat(updatedUser, 'session.mfa.invalid_backup_code');
 
     this.code = code;
+  }
+
+  /**
+   * Redacts the consumed backup code before persisting `verification_records.data` so the raw code
+   * is never stored in the database, while keeping `isVerified === true`.
+   */
+  redactCodeForStorage() {
+    if (this.code) {
+      this.code = sensitiveDataMask;
+    }
   }
 
   toBindMfa(): BindBackupCode {

@@ -52,14 +52,16 @@ export const buildVerificationRecordByIdAndType = async <K extends keyof Verific
   id,
   queries,
   libraries,
+  userId,
 }: {
   type: K;
   id: string;
   queries: Queries;
   libraries: Libraries;
+  userId?: string;
 }): Promise<VerificationRecordMap[K]> => {
   const records = new VerificationRecordsMap();
-  records.setValue(await getVerificationRecordById({ id, queries, libraries }));
+  records.setValue(await getVerificationRecordById({ id, queries, libraries, userId }));
 
   const instance = records.get(type);
 
@@ -72,7 +74,8 @@ export const insertVerificationRecord = async (
   verificationRecord: VerificationRecord,
   queries: Queries,
   // For new identifier verifications, the user id should be empty
-  userId?: string
+  userId?: string,
+  ttlMs = expirationTime
 ) => {
   const { id, ...rest } = verificationRecord.toJson();
 
@@ -80,7 +83,7 @@ export const insertVerificationRecord = async (
     id,
     userId,
     data: rest,
-    expiresAt: new Date(Date.now() + expirationTime).valueOf(),
+    expiresAt: new Date(Date.now() + ttlMs).valueOf(),
   });
 };
 

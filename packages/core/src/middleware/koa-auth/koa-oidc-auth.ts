@@ -23,7 +23,7 @@ import { verificationRecordIdHeader } from './constants.js';
 import { type WithAuthContext } from './types.js';
 import { extractBearerTokenFromHeaders } from './utils.js';
 
-const isUserPermissionVerificationRecord = (record: VerificationRecord) => {
+const isFirstFactorPermissionVerificationRecord = (record: VerificationRecord): boolean => {
   if (!record.isVerified) {
     return false;
   }
@@ -43,8 +43,50 @@ const isUserPermissionVerificationRecord = (record: VerificationRecord) => {
 };
 
 /**
+ * Only verified proofs of an *existing* strong second factor satisfy second-factor step-up:
+ * - TOTP: existing factor only (`!record.isNewBindMfaVerification`, i.e. no pending `secret`).
+ * - BackupCode: consumed existing code only (`record.toJson().backupCodes === undefined`, i.e.
+ *   not a freshly generated list).
+ * - WebAuthn: authentication of an existing passkey only (`!record.isNewBindMfaVerification` and
+ *   `Boolean(record.authenticationChallenge)`). A WebAuthn *registration* record MUST NEVER pass
+ *   (prevents GHSA-q4h3-38gc-4p4j regression).
+ * - Password, EmailVerificationCode, PhoneVerificationCode, Social, EnterpriseSso, SignInPasskey,
+ *   OneTimeToken, NewPasswordIdentity MUST NEVER return true here.
+ */
+const isSecondFactorPermissionVerificationRecord = (record: VerificationRecord): boolean => {
+  if (!record.isVerified) {
+    return false;
+  }
+
+  switch (record.type) {
+    case VerificationType.TOTP: {
+      return !record.isNewBindMfaVerification;
+    }
+    case VerificationType.BackupCode: {
+      return record.toJson().backupCodes === undefined;
+    }
+    case VerificationType.WebAuthn: {
+      return !record.isNewBindMfaVerification && Boolean(record.authenticationChallenge);
+    }
+    default: {
+      return false;
+    }
+  }
+};
+
+type VerificationRecordResult = {
+  identityVerified: boolean;
+  secondFactorVerified: boolean;
+};
+
+const unverifiedRecordResult: VerificationRecordResult = {
+  identityVerified: false,
+  secondFactorVerified: false,
+};
+
+/**
  * Checks whether the verification record exists, belongs to the given user, and can be used for
- * user permission verification.
+ * user permission verification (first-factor or second-factor step-up).
  */
 const getVerificationRecordResultById = async ({
   id,
@@ -56,10 +98,10 @@ const getVerificationRecordResultById = async ({
   queries: Queries;
   libraries: Libraries;
   userId: string;
-}): Promise<boolean> => {
+}): Promise<VerificationRecordResult> => {
   const record = await queries.verificationRecords.findActiveVerificationRecordById(id);
   if (record?.userId !== userId) {
-    return false;
+    return unverifiedRecordResult;
   }
 
   const result = verificationRecordDataGuard.safeParse({
@@ -68,11 +110,15 @@ const getVerificationRecordResultById = async ({
   });
 
   if (!result.success) {
-    return false;
+    return unverifiedRecordResult;
   }
 
   const instance = buildVerificationRecord(libraries, queries, result.data);
-  return isUserPermissionVerificationRecord(instance);
+  const secondFactorVerified = isSecondFactorPermissionVerificationRecord(instance);
+  const identityVerified =
+    secondFactorVerified || isFirstFactorPermissionVerificationRecord(instance);
+
+  return { identityVerified, secondFactorVerified };
 };
 
 /**
@@ -152,7 +198,7 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
     assertThat(scopes.has('openid'), new RequestError({ code: 'auth.forbidden', status: 403 }));
 
     const verificationRecordId = request.headers[verificationRecordIdHeader];
-    const legacyIdentityVerified =
+    const recordVerification =
       typeof verificationRecordId === 'string'
         ? await getVerificationRecordResultById({
             id: verificationRecordId,
@@ -160,7 +206,7 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
             libraries: tenant.libraries,
             userId: accountId,
           })
-        : false;
+        : unverifiedRecordResult;
 
     // OIDC step-up authentication: a token minted by a recent qualifying authentication lets a
     // first-party application operate on the account without a separate verification record.
@@ -170,23 +216,22 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
       clientId,
     });
 
-    const oidcIdentityVerified = oidcVerification.identityVerified;
-
     ctx.auth = {
       type: 'user',
       id: accountId,
       scopes,
       clientId,
-      identityVerified: oidcIdentityVerified || legacyIdentityVerified,
+      identityVerified: oidcVerification.identityVerified || recordVerification.identityVerified,
       sessionUid,
       isFirstPartyClient: oidcVerification.isFirstPartyClient,
       maximumAuthenticationAgeInSeconds: oidcVerification.maximumAuthenticationAgeInSeconds,
     };
 
-    // The MFA class comes from the OIDC authentication context only: a legacy verification record
-    // proves a first factor (password, email or phone code) and must not satisfy a step-up that
-    // protects an MFA-enrolled user's factors.
-    if (oidcVerification.secondFactorVerified) {
+    // First-party defense-in-depth: a third-party token can never gain second-factor authority.
+    if (
+      oidcVerification.secondFactorVerified ||
+      (oidcVerification.isFirstPartyClient && recordVerification.secondFactorVerified)
+    ) {
       markSecondFactorVerified(ctx.auth);
     }
 

@@ -1,6 +1,8 @@
+import { TemplateType } from '@logto/connector-kit';
 import {
   AdditionalIdentifier,
   LogtoAcr,
+  SignInIdentifier,
   VerificationType,
   defaultMaximumAuthenticationAgeInSeconds,
   type Application,
@@ -58,7 +60,8 @@ const next = jest.fn();
 const createTenantWithApplication = (
   application: Partial<Application> | undefined,
   verificationRecordsData?: Record<string, unknown>,
-  maximumAuthenticationAgeInSeconds?: number
+  maximumAuthenticationAgeInSeconds?: number,
+  recordUserId: string | undefined = mockAccessToken.accountId
 ) =>
   new MockTenant(provider, {
     applications: {
@@ -79,7 +82,7 @@ const createTenantWithApplication = (
       verificationRecords: {
         findActiveVerificationRecordById: jest.fn(async (id: string) => ({
           id,
-          userId: mockAccessToken.accountId,
+          userId: recordUserId,
           data: verificationRecordsData,
           expiresAt: Date.now() + 60_000,
         })),
@@ -286,5 +289,257 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
     );
 
     expect(auth).toMatchObject({ identityVerified: true });
+  });
+
+  it.each([
+    [
+      'a verified existing-factor TOTP verification record',
+      {
+        type: VerificationType.TOTP,
+        userId: mockAccessToken.accountId,
+        verified: true,
+      },
+    ],
+    [
+      'a verified redacted BackupCode verification record',
+      {
+        type: VerificationType.BackupCode,
+        userId: mockAccessToken.accountId,
+        code: '******',
+      },
+    ],
+    [
+      'a verified WebAuthn authentication record',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: true,
+        authenticationChallenge: 'auth-challenge-1',
+      },
+    ],
+  ])(
+    'should set identityVerified and mark second factor for %s on a first-party client',
+    async (_, recordData) => {
+      const auth = await runMiddleware(
+        createTenantWithApplication({ isThirdParty: false }, recordData),
+        buildAccessToken({ some: 'claim' }),
+        'verification-record-id'
+      );
+
+      expect(auth).toMatchObject({ identityVerified: true, isFirstPartyClient: true });
+      expect(isSecondFactorVerified(ctx.auth)).toBe(true);
+    }
+  );
+
+  it.each([
+    [
+      'EmailVerificationCode (UserPermissionValidation)',
+      {
+        type: VerificationType.EmailVerificationCode,
+        identifier: { type: SignInIdentifier.Email, value: 'foo@logto.test' },
+        templateType: TemplateType.UserPermissionValidation,
+        verified: true,
+      },
+    ],
+    [
+      'PhoneVerificationCode (UserPermissionValidation)',
+      {
+        type: VerificationType.PhoneVerificationCode,
+        identifier: { type: SignInIdentifier.Phone, value: '1234567890' },
+        templateType: TemplateType.UserPermissionValidation,
+        verified: true,
+      },
+    ],
+  ])(
+    'should set identityVerified but NOT second factor for %s',
+    async (_, recordData) => {
+      const auth = await runMiddleware(
+        createTenantWithApplication({ isThirdParty: false }, recordData),
+        buildAccessToken({ some: 'claim' }),
+        'verification-record-id'
+      );
+
+      expect(auth).toMatchObject({ identityVerified: true });
+      expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    }
+  );
+
+  it.each([
+    [
+      'a TOTP new-bind record with a pending secret',
+      {
+        type: VerificationType.TOTP,
+        userId: mockAccessToken.accountId,
+        secret: 'JBSWY3DPEHPK3PXP',
+        verified: true,
+      },
+    ],
+    [
+      'an unverified TOTP record',
+      {
+        type: VerificationType.TOTP,
+        userId: mockAccessToken.accountId,
+        verified: false,
+      },
+    ],
+    [
+      'a newly-generated BackupCode record',
+      {
+        type: VerificationType.BackupCode,
+        userId: mockAccessToken.accountId,
+        code: '******',
+        backupCodes: ['code-1', 'code-2'],
+      },
+    ],
+    [
+      'an unverified BackupCode record',
+      {
+        type: VerificationType.BackupCode,
+        userId: mockAccessToken.accountId,
+      },
+    ],
+    [
+      'a WebAuthn registration record',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: true,
+        registrationChallenge: 'reg-challenge-1',
+        registrationRpId: 'logto.test',
+      },
+    ],
+    [
+      'a WebAuthn record with both registrationChallenge and authenticationChallenge',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: true,
+        registrationChallenge: 'reg-challenge-1',
+        authenticationChallenge: 'auth-challenge-1',
+      },
+    ],
+    [
+      'a verified WebAuthn record missing authenticationChallenge',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: true,
+      },
+    ],
+    [
+      'an unverified WebAuthn authentication record',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: false,
+        authenticationChallenge: 'auth-challenge-1',
+      },
+    ],
+    [
+      'a SignInPasskey verification record',
+      {
+        type: VerificationType.SignInPasskey,
+        userId: mockAccessToken.accountId,
+        verified: true,
+        authenticationChallenge: 'auth-challenge-1',
+      },
+    ],
+  ])(
+    'should set neither identityVerified nor second factor for %s',
+    async (_, recordData) => {
+      const auth = await runMiddleware(
+        createTenantWithApplication({ isThirdParty: false }, recordData),
+        buildAccessToken({ some: 'claim' }),
+        'verification-record-id'
+      );
+
+      expect(auth).toMatchObject({ identityVerified: false });
+      expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    }
+  );
+
+  it.each([
+    [
+      'TOTP',
+      {
+        type: VerificationType.TOTP,
+        userId: mockAccessToken.accountId,
+        verified: true,
+      },
+    ],
+    [
+      'BackupCode',
+      {
+        type: VerificationType.BackupCode,
+        userId: mockAccessToken.accountId,
+        code: '******',
+      },
+    ],
+    [
+      'WebAuthn authentication',
+      {
+        type: VerificationType.WebAuthn,
+        userId: mockAccessToken.accountId,
+        verified: true,
+        authenticationChallenge: 'auth-challenge-1',
+      },
+    ],
+  ])(
+    'should not mark second factor for a third-party client even with a verified %s record',
+    async (_, recordData) => {
+      const auth = await runMiddleware(
+        createTenantWithApplication({ isThirdParty: true }, recordData),
+        buildAccessToken({ some: 'claim' }),
+        'verification-record-id'
+      );
+
+      expect(auth).toMatchObject({ isFirstPartyClient: false });
+      expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    }
+  );
+
+  it('should not verify identity or second factor when a 2FA record belongs to another user', async () => {
+    const auth = await runMiddleware(
+      createTenantWithApplication(
+        { isThirdParty: false },
+        {
+          type: VerificationType.TOTP,
+          userId: 'otherUser',
+          verified: true,
+        },
+        undefined,
+        'otherUser'
+      ),
+      buildAccessToken({ some: 'claim' }),
+      'verification-record-id'
+    );
+
+    expect(auth).toMatchObject({ identityVerified: false });
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+  });
+
+  it('should not verify identity or second factor when the verification record is expired or missing', async () => {
+    const tenant = new MockTenant(provider, {
+      applications: {
+        findApplicationById: jest.fn(async () => ({ ...mockApplication, isThirdParty: false })),
+      },
+      accountCenters: {
+        getMaximumAuthenticationAgeInSeconds: jest.fn(
+          async () => defaultMaximumAuthenticationAgeInSeconds
+        ),
+      },
+      verificationRecords: {
+        findActiveVerificationRecordById: jest.fn(async () => undefined),
+      },
+    } as unknown as Partial2<Queries>);
+
+    const auth = await runMiddleware(
+      tenant,
+      buildAccessToken({ some: 'claim' }),
+      'expired-record-id'
+    );
+
+    expect(auth).toMatchObject({ identityVerified: false });
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
   });
 });

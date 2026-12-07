@@ -14,12 +14,18 @@ import assertThat from '#src/utils/assert-that.js';
 import { type UserRouter, type RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import {
+  assertIdentityVerified,
+  assertSecondFactorVerifiedIfMfaEnrolled,
+} from './utils/identity-verification.js';
 
 export default function accountSessionRoutes<T extends UserRouter>(
   ...[router, { provider, libraries, queries }]: RouterInitArgs<T>
 ) {
   const { session: sessionLibrary } = libraries;
+  const {
+    users: { findUserById },
+  } = queries;
 
   router.get(
     `${accountApiPrefix}/sessions`,
@@ -74,8 +80,6 @@ export default function accountSessionRoutes<T extends UserRouter>(
       const { id: userId, scopes, clientId } = ctx.auth;
       const { fields } = ctx.accountCenter;
 
-      assertIdentityVerified(ctx);
-
       assertThat(
         fields.session === AccountCenterControlValue.Edit,
         'account_center.field_not_editable'
@@ -87,6 +91,11 @@ export default function accountSessionRoutes<T extends UserRouter>(
       );
 
       await assertFirstPartyClient(queries, clientId);
+
+      const user = await findUserById(userId);
+      // Revoking another active session is a sensitive security action: require a second factor
+      // when the user has MFA enrolled.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const session = await provider.Session.findByUid(sessionId);
 

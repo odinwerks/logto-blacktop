@@ -37,4 +37,12 @@ export class VerificationRecordQueries {
       and ${fields.expiresAt} > now()
     `);
   };
+
+  public deleteByIdAndUserId = async (id: string, userId: string) => {
+    await this.pool.query(sql`
+      delete from ${table}
+      where ${fields.id} = ${id}
+      and ${fields.userId} = ${userId}
+    `);
+  };
 }

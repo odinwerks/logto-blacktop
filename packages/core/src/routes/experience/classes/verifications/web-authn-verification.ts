@@ -220,12 +220,22 @@ export class WebAuthnVerification
 
     const user = await this.findUser();
     const { mfaVerifications } = user;
+    const accountCenter = await this.queries.accountCenters
+      ?.findDefaultAccountCenter()
+      .catch((error: unknown) => {
+        if (error instanceof RequestError && error.code === 'entity.not_exists_with_id') {
+          return;
+        }
+
+        throw error;
+      });
+    const webauthnRelatedOrigins = accountCenter?.webauthnRelatedOrigins ?? [];
 
     const { result, newCounter } = await verifyWebAuthnAuthentication({
       payload,
       challenge: this.authenticationChallenge,
       rpId: expectedRpId,
-      origin,
+      origin: [origin, ...webauthnRelatedOrigins],
       mfaVerifications,
     });
 

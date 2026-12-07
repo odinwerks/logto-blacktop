@@ -210,9 +210,10 @@ export default function accountRoutes<T extends UserRouter>(...args: RouterInitA
 
       const user = await findUserById(userId);
       // A password change is a credential change even for a user with no password yet, so it
-      // always requires recent authentication. The legacy skip for users without a security
-      // verification method let a stolen token set the first credential on a social-only account.
-      assertIdentityVerified(ctx);
+      // always requires recent authentication — and a second factor when the user has MFA
+      // enrolled. The legacy skip for users without a security verification method let a stolen
+      // token set the first credential on a social-only account.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const { fields } = ctx.accountCenter;
       assertThat(

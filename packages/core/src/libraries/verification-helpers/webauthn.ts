@@ -132,7 +132,7 @@ type VerifyWebAuthnAuthenticationParameters = {
   payload: Omit<WebAuthnVerificationPayload, 'type'>;
   challenge: string;
   rpId: string;
-  origin: string;
+  origin: string | string[];
   mfaVerifications: MfaVerifications;
 };
 

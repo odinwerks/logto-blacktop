@@ -2,6 +2,7 @@ import { MfaFactor, VerificationType } from '@logto/schemas';
 
 import RequestError from '#src/errors/RequestError/index.js';
 import { MockTenant } from '#src/test-utils/tenant.js';
+import { sensitiveDataMask } from '#src/utils/sensitive-data.js';
 
 const { jest } = import.meta;
 
@@ -89,5 +90,38 @@ describe('BackupCodeVerification', () => {
     await verification.verify('0123456789');
 
     expect(consumeUserBackupCode).toHaveBeenCalledTimes(1);
+  });
+
+  describe('redactCodeForStorage', () => {
+    it('replaces a verified code with sensitiveDataMask while keeping isVerified true', async () => {
+      const verification = createVerification();
+
+      await verification.verify('0123456789');
+      verification.redactCodeForStorage();
+
+      expect(verification.isVerified).toBe(true);
+      expect(verification.toJson()).toEqual({
+        id: 'verificationId',
+        type: VerificationType.BackupCode,
+        userId,
+        code: sensitiveDataMask,
+        backupCodes: undefined,
+      });
+      expect(verification.toSanitizedJson()).toEqual({
+        id: 'verificationId',
+        type: VerificationType.BackupCode,
+        userId,
+        code: sensitiveDataMask,
+      });
+    });
+
+    it('is a no-op when the verification record has not been verified', () => {
+      const verification = createVerification();
+
+      verification.redactCodeForStorage();
+
+      expect(verification.isVerified).toBe(false);
+      expect(verification.toJson().code).toBeUndefined();
+    });
   });
 });

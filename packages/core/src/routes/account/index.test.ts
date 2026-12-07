@@ -103,6 +103,7 @@ describe('account routes password', () => {
               ...ctx.auth,
               id: mockUser.id,
               identityVerified,
+              isFirstPartyClient: true,
               scopes,
               sessionUid: 'current-session',
             };
@@ -163,6 +164,44 @@ describe('account routes password', () => {
     expect(response.body).toMatchObject({ code: 'verification_record.permission_denied' });
     expect(mockedQueries.users.updateUserById).not.toHaveBeenCalled();
     expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
+  });
+
+  it('rejects changing password for an MFA-enrolled user when only first-factor verification is present', async () => {
+    mockedQueries.users.findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      mfaVerifications: [mockUserTotpMfaVerification],
+    });
+
+    const response = await buildAccountRequest({
+      identityVerified: true,
+      secondFactorVerified: false,
+    })
+      .post('/my-account/password')
+      .send({ password: 'V@lidPassword123!' });
+
+    expect(response.status).toBe(401);
+    expect(response.body).toMatchObject({ code: 'verification_record.permission_denied' });
+    expect(response.headers['www-authenticate']).toContain('acr_values="urn:logto:acr:mfa"');
+    expect(mockedQueries.users.updateUserById).not.toHaveBeenCalled();
+    expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
+  });
+
+  it('allows changing password for an MFA-enrolled user when second factor is verified', async () => {
+    mockedQueries.users.findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      mfaVerifications: [mockUserTotpMfaVerification],
+    });
+
+    const response = await buildAccountRequest({
+      identityVerified: true,
+      secondFactorVerified: true,
+    })
+      .post('/my-account/password')
+      .send({ password: 'V@lidPassword123!' });
+
+    expect(response.status).toBe(204);
+    expect(mockedQueries.users.updateUserById).toHaveBeenCalled();
+    expect(mockRevokeUserSessionsAndGrants).toHaveBeenCalled();
   });
 
   it('rejects changing MFA settings when the user has MFA and no second factor is proved', async () => {

@@ -27,22 +27,29 @@ const authenticationContextGuard = z.object({
 const requiredAcr = LogtoAcr.FirstFactor;
 
 /**
- * The auth contexts whose access token reached the `mfa` class, i.e. proved a second factor at the
- * authentication the token was minted from. A `WeakSet` keeps the marker out of the serialized
- * `ctx.auth` contract; `koaOidcAuth` assigns a fresh object per request, so the marker is scoped to
- * the request that middleware evaluated.
+ * The auth contexts that proved a second factor for this request — either through an OIDC access
+ * token whose authentication context reached the `mfa` class within the tenant's freshness window,
+ * or through a verified existing-factor second-factor verification record (TOTP, backup code, or
+ * WebAuthn authentication) presented by a first-party client. A `WeakSet` keeps the marker out of
+ * the serialized `ctx.auth` contract; `koaOidcAuth` assigns a fresh object per request, so the
+ * marker is scoped to the request that middleware evaluated.
  */
 const secondFactorVerifiedAuthContexts = new WeakSet<object>();
 
-/** Record that the authentication context reached the `mfa` class for this request. */
+/**
+ * Record that the request proved a second factor (via OIDC `mfa` or a verified existing-factor
+ * second-factor verification record).
+ */
 export const markSecondFactorVerified = (auth: object) => {
   secondFactorVerifiedAuthContexts.add(auth);
 };
 
 /**
- * Whether the request's access token proved a second factor within the tenant's window. Only
- * `koaOidcAuth` sets this; a legacy verification record never does, so a first-factor proof alone
- * cannot stand in for an MFA-enrolled user's second factor.
+ * Whether the request proved a second factor — either via an OIDC access token with a fresh `mfa`
+ * authentication context or via a verified existing-factor second-factor verification record on a
+ * first-party client. Only `koaOidcAuth` sets this; a first-factor-only verification record
+ * (password, email or phone code) never does, so a first-factor proof alone cannot stand in for an
+ * MFA-enrolled user's second factor.
  */
 export const isSecondFactorVerified = (auth: object) =>
   secondFactorVerifiedAuthContexts.has(auth);

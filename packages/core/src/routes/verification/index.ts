@@ -30,6 +30,7 @@ import { SocialVerification } from '../experience/classes/verifications/social-v
 import { WebAuthnVerification } from '../experience/classes/verifications/web-authn-verification.js';
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
+import mfaVerificationRoutes from './mfa.js';
 import { guardNewIdentifierEmailBlocklist } from './utils.js';
 
 export const verificationApiPrefix = '/verifications';
@@ -387,5 +388,7 @@ export default function verificationRoutes<T extends UserRouter>(
       return next();
     }
   );
+
+  mfaVerificationRoutes(router, tenantContext);
 }
 /* eslint-enable max-lines */

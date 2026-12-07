@@ -51,10 +51,12 @@ export const assertIdentityVerified = (ctx: IdentityVerificationContext) => {
 };
 
 /**
- * Assert that the request also proved a second factor: the access token's authentication context
- * reached the `mfa` class within the tenant's freshness window. A first-factor record (password,
- * email or phone code) never satisfies this, so a stolen first-party token cannot replace, add or
- * remove the factors of a user who has MFA enrolled.
+ * Assert that the request also proved a second factor: either the access token's authentication
+ * context reached the `mfa` class within the tenant's freshness window, or a first-party client
+ * presented a verified existing-factor second-factor verification record (TOTP, backup code, or
+ * WebAuthn authentication). A first-factor record (password, email or phone code) never satisfies
+ * this, so a stolen first-party token cannot replace, add or remove the factors or change
+ * sensitive credentials of a user who has MFA enrolled.
  */
 export const assertSecondFactorVerified = (ctx: IdentityVerificationContext) => {
   assertVerifiedWithChallenge(
@@ -65,9 +67,10 @@ export const assertSecondFactorVerified = (ctx: IdentityVerificationContext) => 
 };
 
 /**
- * {@link assertSecondFactorVerified} for routes that change MFA factors. A user who has no factor
- * enrolled cannot prove a second factor, so they only need recent authentication and stay able to
- * set their first one; requiring it unconditionally would lock them out of enrolment.
+ * {@link assertSecondFactorVerified} for sensitive account routes (MFA factor management,
+ * password, primary email/phone, session/grant revocation, and PAT creation). A user who has no
+ * factor enrolled cannot prove a second factor, so they only need recent authentication and stay
+ * able to set their first one; requiring it unconditionally would lock them out of enrolment.
  */
 export const assertSecondFactorVerifiedIfMfaEnrolled = (
   ctx: IdentityVerificationContext,

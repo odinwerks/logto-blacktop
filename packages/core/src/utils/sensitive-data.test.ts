@@ -28,7 +28,7 @@ describe('sensitive data sanitization', () => {
     });
   });
 
-  it('masks MFA backup codes and keeps other codes readable', () => {
+  it('masks MFA backup and TOTP codes and keeps other codes readable', () => {
     expect(
       sanitizeSensitiveDataRecord({
         verification: { type: 'BackupCode', backupCodes: ['a1b2c3d4e5'] },
@@ -52,13 +52,13 @@ describe('sensitive data sanitization', () => {
         userId: 'user-1',
         code: '******',
       },
-      totpVerificationRecord: { id: 'record-2', type: 'Totp', code: '123456' },
+      totpVerificationRecord: { id: 'record-2', type: 'Totp', code: '******' },
       customData: { codes: ['promo-1'] },
       error: { code: 'session.mfa.invalid_backup_code' },
     });
   });
 
-  it('masks a backup code appended to a backup-code log entry and keeps error codes', () => {
+  it('masks codes appended to BackupCode and Totp log entries while keeping non-MFA codes', () => {
     expect(
       sanitizeLogContextPayload({
         key: 'Interaction.SignIn.Verification.BackupCode.Submit',
@@ -78,11 +78,25 @@ describe('sensitive data sanitization', () => {
         key: 'Interaction.SignIn.Verification.Totp.Submit',
         result: LogResult.Success,
         payload: { code: '123456' },
+        error: { code: 'session.mfa.invalid_totp_code' },
       })
     ).toEqual({
       key: 'Interaction.SignIn.Verification.Totp.Submit',
       result: LogResult.Success,
-      payload: { code: '123456' },
+      payload: { code: '******' },
+      error: { code: 'session.mfa.invalid_totp_code' },
+    });
+
+    expect(
+      sanitizeLogContextPayload({
+        key: 'Interaction.SignIn.Submit',
+        result: LogResult.Success,
+        payload: { code: 'promo-1' },
+      })
+    ).toEqual({
+      key: 'Interaction.SignIn.Submit',
+      result: LogResult.Success,
+      payload: { code: 'promo-1' },
     });
   });
 });

@@ -11,12 +11,18 @@ import assertThat from '#src/utils/assert-that.js';
 import { type UserRouter, type RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import {
+  assertIdentityVerified,
+  assertSecondFactorVerifiedIfMfaEnrolled,
+} from './utils/identity-verification.js';
 
 export default function accountGrantRoutes<T extends UserRouter>(
   ...[router, { provider, libraries, queries }]: RouterInitArgs<T>
 ) {
   const { session: sessionLibrary } = libraries;
+  const {
+    users: { findUserById },
+  } = queries;
 
   router.get(
     `${accountApiPrefix}/grants`,
@@ -71,8 +77,6 @@ export default function accountGrantRoutes<T extends UserRouter>(
       const { id: userId, scopes, clientId } = ctx.auth;
       const { fields } = ctx.accountCenter;
 
-      assertIdentityVerified(ctx);
-
       assertThat(
         fields.session === AccountCenterControlValue.Edit,
         'account_center.field_not_editable'
@@ -84,6 +88,11 @@ export default function accountGrantRoutes<T extends UserRouter>(
       );
 
       await assertFirstPartyClient(queries, clientId);
+
+      const user = await findUserById(userId);
+      // Revoking an application grant is a sensitive security action: require a second factor when
+      // the user has MFA enrolled.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       await sessionLibrary.revokeUserGrantById(provider, userId, grantId);
       await trySafe(

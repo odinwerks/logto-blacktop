@@ -743,6 +743,26 @@ describe('account mfa verification routes', () => {
         );
 
         expect(response.status).toBe(401);
+        expect(response.headers['www-authenticate']).toContain('acr_values="urn:logto:acr:mfa"');
+      }
+    );
+
+    it.each([
+      ['totp-secret', 'totp-secret/generate'],
+      ['backup-codes', 'backup-codes/generate'],
+    ])(
+      'allows generating %s for an MFA-enrolled user when second factor is verified',
+      async (_, pathname) => {
+        findUserById.mockResolvedValueOnce({
+          ...mockUser,
+          mfaVerifications: [mockUserTotpMfaVerification],
+        });
+
+        const response = await buildAccountRequest({ secondFactorVerified: true }).post(
+          `/my-account/mfa-verifications/${pathname}`
+        );
+
+        expect(response.status).toBe(200);
       }
     );
 
