@@ -1,3 +1,8 @@
+import { mkdtemp, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { maxUploadFileSize } from '@logto/schemas';
 import { createMockUtils } from '@logto/shared/esm';
 import { z } from 'zod';
 
@@ -9,7 +14,50 @@ import { emptyMiddleware, createContextWithRouteParameters } from '#src/utils/te
 const { jest } = import.meta;
 const { mockEsm } = createMockUtils(jest);
 
-mockEsm('koa-body', () => ({ koaBody: emptyMiddleware }));
+type MockFormidableOptions = {
+  maxFileSize?: number;
+  maxTotalFileSize?: number;
+  maxFiles?: number;
+  maxFields?: number;
+  maxFieldsSize?: number;
+  onFileBegin?: (name: string, file: { filepath?: string }) => void;
+};
+
+type MockKoaBodyOptions = { multipart?: boolean; formidable?: MockFormidableOptions };
+
+const koaBody = jest.fn((_options?: MockKoaBodyOptions) => emptyMiddleware());
+
+/** Mimic a `formidable` limit error: it carries the HTTP status on `httpCode`. */
+class FormidableSizeError extends Error {
+  get httpCode() {
+    return 413;
+  }
+}
+
+/** `koa-body` middleware that fails the way an oversized upload does. */
+const koaBodyWithSizeError = async () => {
+  throw new FormidableSizeError('options.maxFileSize exceeded');
+};
+
+/** Create a file on disk, like the one `koa-body` spools for an upload, and return its path. */
+const createTemporaryUpload = async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'logto-guard-'));
+  const filepath = path.join(directory, 'upload');
+  await writeFile(filepath, 'content');
+
+  return filepath;
+};
+
+const exists = async (filepath: string) => {
+  try {
+    await access(filepath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+mockEsm('koa-body', () => ({ koaBody }));
 const { default: koaGuard, isGuardMiddleware } = await import('./koa-guard.js');
 
 describe('koaGuardMiddleware', () => {
@@ -48,6 +96,14 @@ describe('koaGuardMiddleware', () => {
 
     /** Use to bypass the context type assert. */
     const defaultGuard = { body: undefined, query: undefined, params: undefined, files: undefined };
+
+    /** Build a context whose request carries the given parsed multipart files. */
+    const createMultipartContext = (files = {}) => ({
+      ...baseCtx,
+      request: { ...baseCtx.request, files },
+      params: {},
+      guard: { ...defaultGuard, files },
+    });
 
     it('should throw when body type is invalid', async () => {
       const ctx = {
@@ -347,6 +403,82 @@ describe('koaGuardMiddleware', () => {
         // @ts-expect-error mimic koa-body@8's scalar file output; the guard only reads `size`
       })(ctx, next);
       expect(ctx.guard.files).toEqual({ file: [{ size: 100 }] });
+    });
+
+    describe('multipart limits', () => {
+      it('should bound the files and fields parsed by koa-body', async () => {
+        const ctx = createMultipartContext();
+
+        await koaGuard({ files: z.object({}) })(ctx, next);
+
+        const options = koaBody.mock.calls.at(-1)?.[0];
+        expect(options?.multipart).toBe(true);
+        expect(options?.formidable).toMatchObject({
+          maxFileSize: maxUploadFileSize,
+          maxTotalFileSize: maxUploadFileSize,
+        });
+        // `formidable` defaults both of these to `Infinity`.
+        expect(options?.formidable?.maxFiles).toBeGreaterThanOrEqual(1);
+        expect(options?.formidable?.maxFields).toBeGreaterThanOrEqual(1);
+        expect(Number.isFinite(options?.formidable?.maxFiles)).toBe(true);
+        expect(Number.isFinite(options?.formidable?.maxFields)).toBe(true);
+      });
+
+      it('should not parse multipart when no files guard is configured', async () => {
+        const ctx = { ...createMultipartContext(), guard: { ...defaultGuard, body: {} } };
+
+        await koaGuard({ body: z.object({}) })(ctx, next);
+
+        const options = koaBody.mock.calls.at(-1)?.[0];
+        expect(options?.multipart).toBe(false);
+        expect(options?.formidable).toBeUndefined();
+      });
+
+      it('should remove the temp file spooled to disk after a successful request', async () => {
+        const filepath = await createTemporaryUpload();
+
+        koaBody.mockImplementationOnce((options) => async (_ctx, next_) => {
+          options?.formidable?.onFileBegin?.('file', { filepath });
+          return next_();
+        });
+
+        const ctx = createMultipartContext({ file: { size: 7, filepath } });
+
+        await koaGuard({
+          files: z.object({ file: z.object({ size: z.number() }).array() }),
+          // @ts-expect-error mimic koa-body@8's scalar file output; the guard only reads `size`
+        })(ctx, next);
+
+        expect(await exists(filepath)).toBe(false);
+      });
+
+      it('should remove the temp file even when parsing fails', async () => {
+        const filepath = await createTemporaryUpload();
+
+        koaBody.mockImplementationOnce((options) => async () => {
+          options?.formidable?.onFileBegin?.('file', { filepath });
+          throw new Error('failed to parse');
+        });
+
+        const ctx = createMultipartContext();
+
+        await expect(koaGuard({ files: z.object({}) })(ctx, next)).rejects.toThrow(
+          'failed to parse'
+        );
+
+        expect(await exists(filepath)).toBe(false);
+      });
+
+      it('should translate a formidable size error into the route contract', async () => {
+        koaBody.mockImplementationOnce(() => koaBodyWithSizeError);
+
+        const ctx = createMultipartContext();
+
+        await expect(koaGuard({ files: z.object({}) })(ctx, next)).rejects.toMatchObject({
+          code: 'guard.file_size_exceeded',
+          status: 413,
+        });
+      });
     });
   });
 });

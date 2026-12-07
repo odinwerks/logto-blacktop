@@ -38,6 +38,12 @@ export const isPaginationMiddleware = <Type extends IMiddleware>(
 export const fallbackDefaultPageSize = 20;
 export const pageNumberKey = 'page';
 export const pageSizeKey = 'page_size';
+/**
+ * Upper bound for `?page`. It keeps the derived `OFFSET` bounded (at most 10^7 with the default
+ * `maxPageSize` of 100) instead of passing an arbitrary value — `Infinity`, a fraction or a huge
+ * number — to the database.
+ */
+export const maxPageNumber = 100_000;
 
 function koaPagination<StateT, ContextT, ResponseBodyT>(
   config?: PaginationConfig<false>
@@ -74,9 +80,11 @@ function koaPagination<StateT, ContextT, ResponseBodyT, IsOptional extends boole
       // set both `page` and `page_size` to empty
       const disabled = !rawPageNumber && !rawPageSize && isOptional;
       // Query values are all string, need to convert to number first.
-      const pageNumber = rawPageNumber ? number().positive().parse(Number(rawPageNumber)) : 1;
+      const pageNumber = rawPageNumber
+        ? number().int().positive().max(maxPageNumber).parse(Number(rawPageNumber))
+        : 1;
       const pageSize = rawPageSize
-        ? number().positive().max(maxPageSize).parse(Number(rawPageSize))
+        ? number().int().positive().max(maxPageSize).parse(Number(rawPageSize))
         : defaultPageSize;
 
       ctx.pagination = disabled

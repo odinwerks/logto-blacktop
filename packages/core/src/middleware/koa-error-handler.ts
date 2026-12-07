@@ -74,11 +74,19 @@ export default function koaErrorHandler<
       }
 
       /**
+       * This middleware catches the error before Koa's own error listener sees it, so an
+       * `HttpError` must be turned into a response here; returning without doing so leaves the
+       * response status at its previous value (typically the 404 default), which is how a 413 or 415
+       * raised by the body parser reached clients as a 404.
+       *
        * Koa handles `HttpError` natively. Use the duck-typed `isHttpError` instead of
        * `instanceof HttpError` — with multiple `http-errors` majors in the dependency tree, an
        * `instanceof` check against the wrong copy silently fails.
        */
       if (isHttpError(error)) {
+        ctx.status = error.status;
+        // Match Koa's own handling: only `expose`d messages (client errors) are sent back.
+        ctx.body = { message: error.expose ? error.message : 'Internal server error.' };
         return;
       }
 

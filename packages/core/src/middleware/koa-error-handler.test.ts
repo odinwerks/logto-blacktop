@@ -70,8 +70,9 @@ describe('koaErrorHandler middleware', () => {
     expect(ctx.body).toEqual(error.toBody(ctx.i18n));
   });
 
-  // Koa will handle `HttpError` with a built-in manner. Hence it needs to return 200 here.
-  it('expect to return 200 if error type is HttpError', async () => {
+  // This middleware catches the error before Koa's own listener sees it, so it must both set the
+  // status and send a body; returning without doing either left a 413/415 looking like a 404.
+  it('expect to propagate the status of an HttpError', async () => {
     const ctx = createContextWithRouteParameters({
       customProperties: {
         body: mockBody,
@@ -81,6 +82,35 @@ describe('koaErrorHandler middleware', () => {
     next.mockRejectedValueOnce(httpError);
     await koaErrorHandler()(ctx, next);
     expect(ctx.status).toEqual(404);
+    expect(ctx.body).toEqual({ message: httpError.message });
+  });
+
+  it('expect to return 413 when the body parser rejects an oversized payload', async () => {
+    const ctx = createContextWithRouteParameters({
+      customProperties: {
+        body: mockBody,
+        status: 404,
+      },
+    });
+    next.mockRejectedValueOnce(createError(413, 'request entity too large'));
+    await koaErrorHandler()(ctx, next);
+    expect(ctx.status).toEqual(413);
+    expect(ctx.body).toEqual({ message: 'request entity too large' });
+  });
+
+  it('expect to return 415 when the body parser rejects an unsupported media type', async () => {
+    const ctx = createContextWithRouteParameters();
+    next.mockRejectedValueOnce(createError(415));
+    await koaErrorHandler()(ctx, next);
+    expect(ctx.status).toEqual(415);
+  });
+
+  it('expect not to expose the message of a non-exposed HttpError', async () => {
+    const ctx = createContextWithRouteParameters();
+    next.mockRejectedValueOnce(createError(503, 'database is on fire'));
+    await koaErrorHandler()(ctx, next);
+    expect(ctx.status).toEqual(503);
+    expect(ctx.body).toEqual({ message: 'Internal server error.' });
   });
 
   it('expect to return original body if no error found', async () => {

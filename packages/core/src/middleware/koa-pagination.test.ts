@@ -3,7 +3,7 @@ import type { Context } from 'koa';
 import createMockContext from '#src/test-utils/jest-koa-mocks/create-mock-context.js';
 
 import type { WithPaginationContext } from './koa-pagination.js';
-import koaPagination from './koa-pagination.js';
+import koaPagination, { maxPageNumber } from './koa-pagination.js';
 
 const { jest } = import.meta;
 
@@ -77,6 +77,37 @@ describe('request', () => {
 
   it('throw when page number is 0', async () => {
     const ctx = createContext({ page: '0' });
+    await expect(koaPagination()(ctx, next)).rejects.toThrow();
+  });
+
+  it.each(['-1', '1.5'])('throw when page number is %s', async (page) => {
+    const ctx = createContext({ page });
+    await expect(koaPagination()(ctx, next)).rejects.toThrow();
+  });
+
+  it.each(['Infinity', '1e21', '9007199254740993'])(
+    'throw when page number is %s',
+    async (page) => {
+      const ctx = createContext({ page });
+      await expect(koaPagination()(ctx, next)).rejects.toThrow();
+    }
+  );
+
+  it('throw when page number exceeds the ceiling', async () => {
+    const ctx = createContext({ page: String(maxPageNumber + 1) });
+    await expect(koaPagination()(ctx, next)).rejects.toThrow();
+  });
+
+  it('accept the maximum page number', async () => {
+    const ctx = createContext({ page: String(maxPageNumber) });
+    await koaPagination()(ctx, async () => {
+      ctx.pagination.totalCount = 100;
+    });
+    expect(ctx.pagination.offset).toEqual((maxPageNumber - 1) * 20);
+  });
+
+  it('throw when page_size number is not an integer', async () => {
+    const ctx = createContext({ page_size: '20.5' });
     await expect(koaPagination()(ctx, next)).rejects.toThrow();
   });
 

@@ -1,4 +1,7 @@
+import { unlink } from 'node:fs/promises';
+
 import { appInsights } from '@logto/app-insights/node';
+import { maxUploadFileSize } from '@logto/schemas';
 import type { Optional } from '@silverhand/essentials';
 import { has } from '@silverhand/essentials';
 import type { MiddlewareType } from 'koa';
@@ -104,6 +107,75 @@ export const isGuardMiddleware = <Type extends IMiddleware>(
   function_.name === 'guardMiddleware' && has(function_, 'config');
 
 const maxGuardIssues = 100;
+
+/**
+ * Hard limits for multipart parsing.
+ *
+ * `formidable` (used by `koa-body`) otherwise defaults to `maxFileSize` 200 MB, `maxFiles`
+ * `Infinity` and `maxFields` 1000, and it spools every file to the OS temp directory *before* the
+ * route can check its size. A single anonymous request could therefore write hundreds of megabytes
+ * to disk. `maxFileSize`/`maxTotalFileSize` mirror the upload limit the routes enforce themselves
+ * (see `maxUploadFileSize`), and the remaining limits bound the number of temp files and in-memory
+ * fields one request may create.
+ */
+const multipartLimits = {
+  maxFileSize: maxUploadFileSize,
+  maxTotalFileSize: maxUploadFileSize,
+  maxFiles: 8,
+  maxFields: 20,
+  maxFieldsSize: 1024 * 1024,
+};
+
+/**
+ * Track the temp files `koa-body` creates so they can be removed once the request settles.
+ *
+ * `fileBegin` fires before a file is written, so a parse that fails halfway (size limit exceeded,
+ * aborted request, malformed multipart) is covered too, not only the files that end up on
+ * `ctx.request.files`.
+ */
+const createTemporaryFileTracker = () => {
+  const paths = new Set<string>();
+
+  return {
+    onFileBegin: (_name: string, file: { filepath?: string }) => {
+      if (file.filepath) {
+        paths.add(file.filepath);
+      }
+    },
+    cleanup: async () => {
+      await Promise.all(
+        [...paths].map(async (path) => {
+          try {
+            await unlink(path);
+          } catch {
+            // The file may already be gone (e.g. `formidable` removes it on a parse error).
+          }
+        })
+      );
+    },
+  };
+};
+
+/**
+ * `formidable` marks its own failures with an `httpCode` (`413` for the limits above, `400` for a
+ * malformed multipart request). Translate them into `RequestError`s so a client mistake does not
+ * surface as a 500, and keep the `413` of an oversized upload instead of turning it into a `400`.
+ */
+const throwIfMultipartError = (error: unknown): void => {
+  if (typeof error !== 'object' || error === null || !('httpCode' in error)) {
+    return;
+  }
+
+  const { httpCode } = error;
+
+  if (typeof httpCode !== 'number') {
+    return;
+  }
+
+  throw httpCode === 413
+    ? new RequestError({ code: 'guard.file_size_exceeded', status: 413 }, error)
+    : new RequestError({ code: 'guard.invalid_input', type: 'files' }, error);
+};
 
 /**
  * Same as `guard.parse(data)`, except that it throws a `ZodError` with the first
@@ -241,6 +313,7 @@ export default function koaGuard<
     >
   > = async function (ctx, next) {
     const consoleLog = getConsoleLogFromContext(ctx);
+    const temporaryFiles = files ? createTemporaryFileTracker() : undefined;
 
     /**
      * Assert the status code matches the value(s) in the config. If the config does not
@@ -275,11 +348,16 @@ export default function koaGuard<
 
     try {
       await ((body ?? files)
-        ? koaBody<StateT, ContextT>({ multipart: Boolean(files) })(ctx, async () =>
-            guard(ctx, next)
-          )
+        ? koaBody<StateT, ContextT>({
+            multipart: Boolean(files),
+            ...(temporaryFiles && {
+              formidable: { ...multipartLimits, onFileBegin: temporaryFiles.onFileBegin },
+            }),
+          })(ctx, async () => guard(ctx, next))
         : guard(ctx, next));
     } catch (error: unknown) {
+      throwIfMultipartError(error);
+
       // Assert the status code from `RequestError` that is thrown by inner middleware.
       // Ignore guard errors since they will be always 400 and can be automatically documented
       // in the OpenAPI route.
@@ -288,6 +366,9 @@ export default function koaGuard<
       }
 
       throw error;
+    } finally {
+      // `koa-body` never removes the files it spools to disk; remove them whatever the outcome.
+      await temporaryFiles?.cleanup();
     }
 
     assertStatusCode(ctx.response.status);
