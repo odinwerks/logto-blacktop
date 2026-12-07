@@ -46,41 +46,6 @@ const transpileMetadata = (clientId: string, data: AllClientMetadata): AllClient
   };
 };
 
-const buildDemoAppClientMetadata = (envSet: EnvSet): AllClientMetadata => {
-  const urlStrings = getTenantUrls(envSet.tenantId, EnvSet.values, envSet.endpoint).map(
-    (url) => appendPath(url, '/demo-app').href
-  );
-
-  return {
-    ...getConstantClientMetadata(envSet, ApplicationType.SPA),
-    client_id: demoAppApplicationId,
-    client_name: 'Live Preview',
-    redirect_uris: urlStrings,
-    post_logout_redirect_uris: urlStrings,
-  };
-};
-
-/**
- * Real device flow clients (TVs, CLIs) cannot perform RP-Initiated Logout because they have no
- * browser redirect capability — they can only revoke tokens locally.
- *
- * However, since this demo app runs in a browser to simulate a device, we register
- * `post_logout_redirect_uris` so the "Sign out" button can end the OIDC session and redirect back,
- * providing a smooth demo experience.
- */
-const buildDeviceDemoAppClientMetadata = (envSet: EnvSet): AllClientMetadata => {
-  const urlStrings = getTenantUrls(envSet.tenantId, EnvSet.values, envSet.endpoint).map(
-    (url) => appendPath(url, '/device-demo-app').href
-  );
-
-  return {
-    ...getConstantClientMetadata(envSet, ApplicationType.Native, { isDeviceFlow: true }),
-    client_id: deviceDemoAppApplicationId,
-    client_name: 'Device Flow Preview',
-    post_logout_redirect_uris: urlStrings,
-  };
-};
-
 const buildAccountCenterClientMetadata = (envSet: EnvSet): AllClientMetadata => {
   const urlStrings = getTenantUrls(envSet.tenantId, EnvSet.values, envSet.endpoint).map(
     (url) => appendPath(url, '/account').href
@@ -178,14 +143,19 @@ export default function postgresAdapter(
     return {
       upsert: reject,
       find: async (id) => {
-        if (id === demoAppApplicationId) {
-          return buildDemoAppClientMetadata(envSet);
+        /**
+         * The demo applications are no longer registered. They were public, first-party clients
+         * that auto-consented every requested scope (and, for the device flow app, could mint
+         * organization-resource tokens), so resolving them on a production issuer is a phishing
+         * and privilege-escalation surface. Reject the identifiers before any database lookup so
+         * a lingering row cannot revive them. Their seed rows and OIDC model rows were deleted
+         * from the database separately.
+         */
+        if (id === demoAppApplicationId || id === deviceDemoAppApplicationId) {
+          throw new errors.InvalidClient(`invalid client ${id}`);
         }
         if (id === accountCenterApplicationId) {
           return buildAccountCenterClientMetadata(envSet);
-        }
-        if (id === deviceDemoAppApplicationId) {
-          return buildDeviceDemoAppClientMetadata(envSet);
         }
 
         /**

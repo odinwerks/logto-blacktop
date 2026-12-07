@@ -3,11 +3,13 @@ import type {
   BindMfa,
   CreateUser,
   JitOrganizationRoleAssignment,
+  OrganizationScope,
   Scope,
   User,
 } from '@logto/schemas';
 import {
   adminTenantId,
+  Organizations,
   ProductEvent,
   RoleType,
   UsersPasswordEncryptionMethod,
@@ -187,6 +189,41 @@ export const createUserLibrary = (tenantId: string, queries: Queries) => {
     );
 
     return scopes;
+  };
+
+  /**
+   * Find the organization template scopes a user holds through their organization roles.
+   *
+   * Set `organizationId` to narrow the search to that organization; otherwise the union of the
+   * scopes granted in every organization the user has a role in is returned.
+   *
+   * Unlike {@link findUserScopesForResourceIndicator}, this resolves the reserved organization
+   * resource, whose scopes live in the organization template rather than in the resource tables.
+   */
+  const findUserOrganizationScopes = async (
+    userId: string,
+    organizationId?: string
+  ): Promise<readonly OrganizationScope[]> => {
+    if (organizationId) {
+      return organizations.relations.usersRoles.getUserScopes(organizationId, userId);
+    }
+
+    /**
+     * Scope the lookup to the organizations the user is a member of. `getUserScopes` then returns
+     * only the scopes inherited from the roles the user actually holds there; membership without
+     * roles contributes nothing.
+     */
+    const [, userOrganizations] = await organizations.relations.users.getEntities(Organizations, {
+      userId,
+    });
+
+    const scopes = await Promise.all(
+      userOrganizations.map(async ({ id }) =>
+        organizations.relations.usersRoles.getUserScopes(id, userId)
+      )
+    );
+
+    return deduplicateByKey(scopes.flat(), 'id');
   };
 
   const findUserRoles = async (userId: string) => {
@@ -398,6 +435,7 @@ export const createUserLibrary = (tenantId: string, queries: Queries) => {
     checkIdentifierCollision,
     findUsersByRoleName,
     findUserScopesForResourceIndicator,
+    findUserOrganizationScopes,
     findUserRoles,
     addUserMfaVerification,
     verifyUserPassword,

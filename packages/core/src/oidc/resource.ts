@@ -27,14 +27,20 @@ export const getSharedResourceServerData = (
  * subject can be either a user or an application (user takes priority).
  *
  * Resolution order:
- * 1. `ReservedResource.Organization` — short-circuits with all org scopes.
+ * 1. `ReservedResource.Organization` — resolves only from organization role assignments: the
+ *    user's organization scopes when `userId` is present, or the application's organization
+ *    scopes within `organizationId`. Without a subject (or an organization for an application)
+ *    it resolves to an empty array. The reserved organization resource never falls back to the
+ *    tenant-wide organization scope list, so a client can only receive scopes someone actually
+ *    holds.
  * 2. `userId` — resolves from user roles and optionally from organization roles when
  *    `findFromOrganizations` is true. `organizationId` narrows org-role scopes.
  * 3. `applicationId + organizationId` — resolves scopes from org role assignments.
  * 4. `applicationId` (alone) — resolves from direct role assignments.
  * 5. Fallback — empty array.
  *
- * `findFromOrganizations` only applies to the `userId` path.
+ * `findFromOrganizations` only applies to the `userId` path; organization scopes are
+ * organization-derived by definition, so the reserved organization resource ignores it.
  *
  * @see {@link ReservedResource} for the list of reserved resources.
  */
@@ -67,8 +73,23 @@ export const findResourceScopes = async ({
   if (isReservedResource(indicator)) {
     switch (indicator) {
       case ReservedResource.Organization: {
-        const [, rows] = await queries.organizations.scopes.findAll();
-        return rows;
+        /**
+         * Organization scopes must come from the subject's organization role assignments. The
+         * tenant-wide scope list is not a grant: issuing it would hand every organization scope
+         * to any client, including first-party public clients, regardless of membership.
+         */
+        if (userId) {
+          return libraries.users.findUserOrganizationScopes(userId, organizationId);
+        }
+
+        if (applicationId && organizationId) {
+          return queries.organizations.relations.appsRoles.getApplicationScopes(
+            organizationId,
+            applicationId
+          );
+        }
+
+        return [];
       }
     }
   }

@@ -3,6 +3,8 @@ import {
   defaultTenantId,
   MfaFactor,
   RoleType,
+  type Organization,
+  type OrganizationScope,
   type User,
   UsersPasswordEncryptionMethod,
 } from '@logto/schemas';
@@ -489,6 +491,60 @@ describe('provisionOrganizationsByEmailDomain()', () => {
 
     expect(insertUsers).not.toHaveBeenCalled();
     expect(insertUsersRoles).not.toHaveBeenCalled();
+  });
+});
+
+describe('findUserOrganizationScopes()', () => {
+  const userId = 'user-id';
+  const buildOrganizationScope = (id: string): OrganizationScope => ({
+    tenantId: defaultTenantId,
+    id,
+    name: id,
+    description: null,
+  });
+  const scope1 = buildOrganizationScope('scope-1');
+  const scope2 = buildOrganizationScope('scope-2');
+  const queries = new MockQueries();
+  const { findUserOrganizationScopes } = createUserLibrary(defaultTenantId, queries);
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('returns the organization scopes of the given organization only', async () => {
+    const getUserScopes = jest
+      .spyOn(queries.organizations.relations.usersRoles, 'getUserScopes')
+      .mockResolvedValue([scope1]);
+
+    await expect(findUserOrganizationScopes(userId, 'org-1')).resolves.toEqual([scope1]);
+    expect(getUserScopes).toHaveBeenCalledWith('org-1', userId);
+  });
+
+  it('unions and deduplicates the scopes across the organizations the user belongs to', async () => {
+    jest
+      .spyOn(queries.organizations.relations.users, 'getEntities')
+      .mockResolvedValue([
+        2,
+        [{ id: 'org-1' }, { id: 'org-2' }] as unknown as readonly Organization[],
+      ]);
+    const getUserScopes = jest
+      .spyOn(queries.organizations.relations.usersRoles, 'getUserScopes')
+      .mockImplementation(async (organizationId) =>
+        organizationId === 'org-1' ? [scope1, scope2] : [scope2]
+      );
+
+    await expect(findUserOrganizationScopes(userId)).resolves.toEqual([scope1, scope2]);
+    expect(getUserScopes).toHaveBeenCalledTimes(2);
+    expect(getUserScopes).toHaveBeenCalledWith('org-1', userId);
+    expect(getUserScopes).toHaveBeenCalledWith('org-2', userId);
+  });
+
+  it('returns an empty array when the user belongs to no organization', async () => {
+    jest.spyOn(queries.organizations.relations.users, 'getEntities').mockResolvedValue([0, []]);
+    const getUserScopes = jest.spyOn(queries.organizations.relations.usersRoles, 'getUserScopes');
+
+    await expect(findUserOrganizationScopes(userId)).resolves.toEqual([]);
+    expect(getUserScopes).not.toHaveBeenCalled();
   });
 });
 

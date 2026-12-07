@@ -1,5 +1,11 @@
-import { accountCenterApplicationId, demoAppApplicationId, type Application } from '@logto/schemas';
+import {
+  accountCenterApplicationId,
+  demoAppApplicationId,
+  deviceDemoAppApplicationId,
+  type Application,
+} from '@logto/schemas';
 import { createMockUtils } from '@logto/shared/esm';
+import { errors } from 'oidc-provider';
 import snakecaseKeys from 'snakecase-keys';
 
 import { mockApplication } from '#src/__mocks__/index.js';
@@ -178,19 +184,20 @@ describe('postgres Adapter', () => {
     );
   });
 
-  it('includes runtime custom-domain redirect URI for Demo App built-in app', async () => {
-    const customDomain = 'https://preview.custom.test';
-    const adapter = postgresAdapter(mockBuiltInAppEnvSet(customDomain), queries, 'Client');
-
-    const application = await adapter.find(demoAppApplicationId);
-    expect(application).toBeDefined();
-
-    expect(application?.redirect_uris).toEqual(
-      expect.arrayContaining([`${customDomain}/demo-app`])
+  it('rejects the removed demo applications without a database lookup', async () => {
+    const findApplicationById = jest.fn(async (): Promise<Application> => mockApplication);
+    const adapter = postgresAdapter(
+      mockEnvSet,
+      new MockQueries({ applications: { findApplicationById } }),
+      'Client'
     );
-    expect(application?.post_logout_redirect_uris).toEqual(
-      expect.arrayContaining([`${customDomain}/demo-app`])
-    );
+
+    for (const applicationId of [demoAppApplicationId, deviceDemoAppApplicationId]) {
+      // eslint-disable-next-line unicorn/no-array-callback-reference, no-await-in-loop -- `Adapter#find` is not an array method; sequential assertions on the same adapter
+      await expect(adapter.find(applicationId)).rejects.toThrow(errors.InvalidClient);
+    }
+
+    expect(findApplicationById).not.toHaveBeenCalled();
   });
 });
 
