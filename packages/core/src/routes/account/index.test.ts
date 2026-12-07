@@ -1,7 +1,15 @@
+import { UserScope } from '@logto/core-kit';
 import { AccountCenterControlValue, type AccountCenter, type User } from '@logto/schemas';
 import { createMockUtils, pickDefault } from '@logto/shared/esm';
 
-import { mockSignInExperience, mockUser } from '#src/__mocks__/index.js';
+import {
+  mockSignInExperience,
+  mockUser,
+  mockUserTotpMfaVerification,
+} from '#src/__mocks__/index.js';
+import { markSecondFactorVerified } from '#src/middleware/koa-auth/authentication-context.js';
+import koaErrorHandler from '#src/middleware/koa-error-handler.js';
+import koaI18next from '#src/middleware/koa-i18next.js';
 import type Queries from '#src/tenants/Queries.js';
 import { MockTenant, type Partial2 } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
@@ -9,6 +17,7 @@ import { createRequester } from '#src/utils/test-utils.js';
 const { jest } = import.meta;
 const { mockEsmWithActual } = createMockUtils(jest);
 const mockValidatePassword = jest.fn();
+const mockRevokeUserSessionsAndGrants = jest.fn(async () => {});
 
 await mockEsmWithActual('./email-and-phone.js', () => ({ default: jest.fn() }));
 await mockEsmWithActual('./grants.js', () => ({ default: jest.fn() }));
@@ -23,6 +32,10 @@ await mockEsmWithActual('../experience/classes/libraries/password-validator.js',
       return mockValidatePassword(...args);
     }
   },
+}));
+
+await mockEsmWithActual('#src/libraries/session/revoke-user.js', () => ({
+  revokeUserSessionsAndGrants: mockRevokeUserSessionsAndGrants,
 }));
 
 await mockEsmWithActual('#src/libraries/user.utils.js', () => ({
@@ -72,25 +85,41 @@ const accountRoutes = await pickDefault(import('./index.js'));
 
 describe('account routes password', () => {
   const tenantContext = new MockTenant(undefined, mockedQueries, undefined, mockedLibraries);
-  const accountRequest = createRequester({
-    authedRoutes: [
-      (router) => {
-        router.use(async (ctx, next) => {
-          ctx.auth = {
-            ...ctx.auth,
-            id: mockUser.id,
-            identityVerified: true,
-            scopes: new Set(),
-          };
-          ctx.appendDataHookContext = jest.fn();
+  const buildAccountRequest = ({
+    identityVerified = true,
+    secondFactorVerified = false,
+    scopes = new Set<string>(),
+  }: {
+    identityVerified?: boolean;
+    secondFactorVerified?: boolean;
+    scopes?: Set<string>;
+  } = {}) =>
+    createRequester({
+      middlewares: [koaI18next(), koaErrorHandler()],
+      authedRoutes: [
+        (router) => {
+          router.use(async (ctx, next) => {
+            ctx.auth = {
+              ...ctx.auth,
+              id: mockUser.id,
+              identityVerified,
+              scopes,
+              sessionUid: 'current-session',
+            };
+            if (secondFactorVerified) {
+              markSecondFactorVerified(ctx.auth);
+            }
+            ctx.appendDataHookContext = jest.fn();
 
-          return next();
-        });
-      },
-      accountRoutes as never,
-    ],
-    tenantContext,
-  });
+            return next();
+          });
+        },
+        accountRoutes as never,
+      ],
+      tenantContext,
+    });
+
+  const accountRequest = buildAccountRequest();
 
   afterEach(() => {
     jest.clearAllMocks();
@@ -112,5 +141,89 @@ describe('account routes password', () => {
     const [, payload] = mockedQueries.users.updateUserById.mock.calls[0] as [string, Partial<User>];
     expect(payload.passwordUpdatedAt).toBe(now.getTime());
     expect(payload.isPasswordExpired).toBe(false);
+    // A password change revokes every other session and grant, keeping the current browser.
+    expect(mockRevokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id, {
+      keepSessionUid: 'current-session',
+    });
+  });
+
+  it('rejects setting a password on a social-only account without recent authentication', async () => {
+    mockedQueries.users.findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      passwordEncrypted: null,
+      primaryEmail: null,
+      primaryPhone: null,
+    });
+
+    const response = await buildAccountRequest({ identityVerified: false })
+      .post('/my-account/password')
+      .send({ password: 'V@lidPassword123!' });
+
+    expect(response.status).toBe(401);
+    expect(response.body).toMatchObject({ code: 'verification_record.permission_denied' });
+    expect(mockedQueries.users.updateUserById).not.toHaveBeenCalled();
+    expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
+  });
+
+  it('rejects changing MFA settings when the user has MFA and no second factor is proved', async () => {
+    mockedQueries.accountCenters.findDefaultAccountCenter.mockResolvedValueOnce({
+      tenantId: mockUser.tenantId,
+      id: 'default',
+      enabled: true,
+      fields: { mfa: AccountCenterControlValue.Edit },
+      webauthnRelatedOrigins: [],
+      deleteAccountUrl: null,
+      customCss: null,
+      profileFields: [],
+      maximumAuthenticationAgeInSeconds: 600,
+    });
+    mockedQueries.users.findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      mfaVerifications: [mockUserTotpMfaVerification],
+    });
+
+    const response = await buildAccountRequest({
+      scopes: new Set([UserScope.Identities]),
+    })
+      .patch('/my-account/mfa-settings')
+      .send({ skipMfaOnSignIn: true });
+
+    expect(response.status).toBe(401);
+    expect(mockedQueries.users.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it('updates MFA settings for an MFA-enrolled user who proved a second factor', async () => {
+    mockedQueries.accountCenters.findDefaultAccountCenter.mockResolvedValueOnce({
+      tenantId: mockUser.tenantId,
+      id: 'default',
+      enabled: true,
+      fields: { mfa: AccountCenterControlValue.Edit },
+      webauthnRelatedOrigins: [],
+      deleteAccountUrl: null,
+      customCss: null,
+      profileFields: [],
+      maximumAuthenticationAgeInSeconds: 600,
+    });
+    mockedQueries.users.findUserById.mockResolvedValueOnce({
+      ...mockUser,
+      mfaVerifications: [mockUserTotpMfaVerification],
+    });
+
+    const response = await buildAccountRequest({
+      scopes: new Set([UserScope.Identities]),
+      secondFactorVerified: true,
+    })
+      .patch('/my-account/mfa-settings')
+      .send({ skipMfaOnSignIn: true });
+
+    expect(response.status).toBe(200);
+    expect(mockedQueries.users.updateUserById).toHaveBeenCalledWith(
+      mockUser.id,
+      expect.objectContaining({
+        logtoConfig: expect.objectContaining({
+          mfa: expect.objectContaining({ skipMfaOnSignIn: true }),
+        }),
+      })
+    );
   });
 });

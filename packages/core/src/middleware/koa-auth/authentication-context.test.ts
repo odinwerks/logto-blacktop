@@ -131,6 +131,43 @@ describe('satisfiesAuthenticationContextPolicy()', () => {
   });
 });
 
+describe('satisfiesAuthenticationContextPolicy() with the mfa class required', () => {
+  const maximumAuthenticationAgeInSeconds = defaultMaximumAuthenticationAgeInSeconds;
+
+  it('should accept a fresh MFA context', () => {
+    expect(
+      satisfiesAuthenticationContextPolicy(
+        buildExtra({ acr: LogtoAcr.Mfa }),
+        maximumAuthenticationAgeInSeconds,
+        now,
+        LogtoAcr.Mfa
+      )
+    ).toBe(true);
+  });
+
+  it('should reject a fresh first-factor-only context', () => {
+    expect(
+      satisfiesAuthenticationContextPolicy(
+        buildExtra(),
+        maximumAuthenticationAgeInSeconds,
+        now,
+        LogtoAcr.Mfa
+      )
+    ).toBe(false);
+  });
+
+  it('should reject a stale MFA context', () => {
+    expect(
+      satisfiesAuthenticationContextPolicy(
+        buildExtra({ acr: LogtoAcr.Mfa, auth_time: nowInSeconds - 601 }),
+        maximumAuthenticationAgeInSeconds,
+        now,
+        LogtoAcr.Mfa
+      )
+    ).toBe(false);
+  });
+});
+
 describe('escapeQuotedString()', () => {
   it('should escape backslashes and double quotes, and leave other characters alone', () => {
     expect(escapeQuotedString('a\\b"c d')).toBe('a\\\\b\\"c d');
@@ -151,6 +188,14 @@ describe('buildInsufficientUserAuthenticationChallenge()', () => {
       'Bearer error="insufficient_user_authentication", ' +
         'error_description="Recent user authentication is required", ' +
         'acr_values="urn:logto:acr:1fa", max_age="7200"'
+    );
+  });
+
+  it('should ask for the mfa class on routes that require a second factor', () => {
+    expect(buildInsufficientUserAuthenticationChallenge(7200, LogtoAcr.Mfa)).toBe(
+      'Bearer error="insufficient_user_authentication", ' +
+        'error_description="Recent user authentication is required", ' +
+        'acr_values="urn:logto:acr:mfa", max_age="7200"'
     );
   });
 });

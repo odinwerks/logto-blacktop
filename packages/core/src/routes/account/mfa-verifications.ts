@@ -12,6 +12,7 @@ import { conditional } from '@silverhand/essentials';
 import { z } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import { buildUpdatedUserLogtoConfig } from '#src/libraries/user-logto-config.js';
 import {
   generateBackupCodes,
@@ -34,13 +35,16 @@ import {
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import {
+  assertIdentityVerified,
+  assertSecondFactorVerifiedIfMfaEnrolled,
+} from './utils/identity-verification.js';
 
 export default function mfaVerificationsRoutes<T extends UserRouter>(
   ...[router, { queries, libraries }]: RouterInitArgs<T>
 ) {
   const {
-    users: { updateUserById, findUserById },
+    users: { updateUserById, findUserById, findUserByWebAuthnCredential },
     signInExperiences: { findDefaultSignInExperience },
   } = queries;
 
@@ -97,7 +101,6 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { fields } = ctx.accountCenter;
       const isWebAuthn = ctx.guard.body.type === MfaFactor.WebAuthn;
       const passkeyControl = isWebAuthn ? (fields.passkey ?? fields.mfa) : fields.mfa;
@@ -113,6 +116,9 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       await assertFirstPartyClient(queries, clientId);
 
       const user = await findUserById(userId);
+      // Adding a factor changes the account's MFA: a user who already has one must prove a second
+      // factor, so a stolen first-factor-only token cannot enrol the attacker's own factor.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       // Check sign in experience, if mfa factor is enabled
       const { mfa, passkeySignIn } = await findDefaultSignInExperience();
@@ -226,8 +232,22 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
             libraries,
           });
           assertThat(newVerificationRecord.isVerified, 'verification_record.not_found');
+          // The registration record must belong to the caller. Without this check an attacker
+          // holding a token for their own account could submit a victim's record id and bind the
+          // victim's pending credential to the attacker.
+          assertThat(
+            newVerificationRecord.userId === userId,
+            new RequestError({ code: 'verification_record.permission_denied', status: 401 })
+          );
 
           const bindMfa = newVerificationRecord.toBindMfa();
+
+          // A WebAuthn credential can only be bound to one account: reject a replayed or shared
+          // registration so the same authenticator cannot be attached twice.
+          assertThat(
+            !(await findUserByWebAuthnCredential(bindMfa.credentialId)),
+            new RequestError({ code: 'session.mfa.webauthn_verification_failed', status: 400 })
+          );
 
           const mfaVerifications = [
             ...user.mfaVerifications,
@@ -281,7 +301,6 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
       const { fields } = ctx.accountCenter;
       assertThat(
         fields.mfa === AccountCenterControlValue.Edit,
@@ -298,6 +317,9 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       assertThat(mfa.factors.includes(MfaFactor.TOTP), 'session.mfa.mfa_factor_not_enabled');
 
       const user = await findUserById(userId);
+      // Replacing the TOTP factor is an MFA change: require a second factor from a user who has
+      // one enrolled.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const { secret, code } = ctx.guard.body;
 
@@ -343,9 +365,26 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
   router.post(
     `${accountApiPrefix}/mfa-verifications/totp-secret/generate`,
     koaGuard({
-      status: [200],
+      status: [200, 401, 403],
     }),
     async (ctx, next) => {
+      const { id: userId, scopes, clientId } = ctx.auth;
+      await assertFirstPartyClient(queries, clientId);
+      assertThat(
+        scopes.has(UserScope.Identities),
+        new RequestError({ code: 'auth.unauthorized', status: 401 })
+      );
+      assertThat(
+        ctx.accountCenter.fields.mfa === AccountCenterControlValue.Edit,
+        'account_center.field_not_editable'
+      );
+
+      const user = await findUserById(userId);
+      // The generated secret is the first half of a factor enrolment (`POST /mfa-verifications`
+      // is the second) and must not be minted for an MFA-enrolled user who has only proved a first
+      // factor.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const secret = generateTotpSecret();
       ctx.body = {
         secret,
@@ -358,9 +397,23 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
   router.post(
     `${accountApiPrefix}/mfa-verifications/backup-codes/generate`,
     koaGuard({
-      status: [200],
+      status: [200, 401, 403],
     }),
     async (ctx, next) => {
+      const { id: userId, scopes, clientId } = ctx.auth;
+      await assertFirstPartyClient(queries, clientId);
+      assertThat(
+        scopes.has(UserScope.Identities),
+        new RequestError({ code: 'auth.unauthorized', status: 401 })
+      );
+      assertThat(
+        ctx.accountCenter.fields.mfa === AccountCenterControlValue.Edit,
+        'account_center.field_not_editable'
+      );
+
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const codes = generateBackupCodes();
       ctx.body = {
         codes,
@@ -373,12 +426,12 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
   router.get(
     `${accountApiPrefix}/mfa-verifications/backup-codes`,
     koaGuard({
-      status: [200, 401, 403, 404],
+      // 400: the account center does not enable the MFA field.
+      status: [200, 400, 401, 403, 404],
     }),
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
 
-      assertIdentityVerified(ctx);
       await assertFirstPartyClient(queries, clientId);
 
       assertThat(
@@ -386,7 +439,17 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
         new RequestError({ code: 'auth.unauthorized', status: 401 })
       );
 
+      // Reading unused backup codes hands out a second factor, so honour the account-center
+      // control for MFA and require a second factor from a user who has one enrolled.
+      const { fields } = ctx.accountCenter;
+      assertThat(
+        fields.mfa === AccountCenterControlValue.Edit ||
+          fields.mfa === AccountCenterControlValue.ReadOnly,
+        'account_center.field_not_enabled'
+      );
+
       const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
       const backupCodeVerifications = user.mfaVerifications.filter(
         (verification) => verification.type === MfaFactor.BackupCode
       );
@@ -471,8 +534,7 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       status: [204, 400, 401, 403],
     }),
     async (ctx, next) => {
-      const { id: userId, scopes, clientId } = ctx.auth;
-      assertIdentityVerified(ctx);
+      const { id: userId, scopes, clientId, sessionUid } = ctx.auth;
       assertThat(
         scopes.has(UserScope.Identities),
         new RequestError({ code: 'auth.unauthorized', status: 401 })
@@ -480,6 +542,10 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       await assertFirstPartyClient(queries, clientId);
 
       const user = await findUserById(userId);
+      // Removing a factor is an MFA change: a user who has one enrolled must prove a second
+      // factor, so a stolen first-factor-only token cannot strip the victim's MFA.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const mfaVerification = user.mfaVerifications.find(
         (mfaVerification) => mfaVerification.id === ctx.guard.params.verificationId
       );
@@ -499,6 +565,10 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       const updatedUser = await updateUserById(userId, {
         mfaVerifications,
       });
+
+      // The removed factor may have been what authorized the other sessions: revoke every other
+      // session and grant, keeping only the browser that performed the change.
+      await revokeUserSessionsAndGrants(queries, userId, { keepSessionUid: sessionUid });
 
       ctx.appendDataHookContext('User.Data.Updated', { user: updatedUser });
 

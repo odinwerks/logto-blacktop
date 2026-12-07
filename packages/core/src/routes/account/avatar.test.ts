@@ -129,14 +129,14 @@ describe('POST /my-account/avatar', () => {
     expect(response.body.code).toBe('guard.invalid_input');
   });
 
-  it('should return 400 when file exceeds max size', async () => {
-    // MaxUploadFileSize is 20MB (20 * 1024 * 1024 bytes).
-    // Create a buffer larger than 20MB to trigger the size guard.
+  it('should return 413 when file exceeds max size', async () => {
+    // MaxUploadFileSize is 20MB (20 * 1024 * 1024 bytes). The upload parser rejects a larger body
+    // with 413 before the route's own size guard runs, so that is the status to expect.
     const largeBuffer = Buffer.allocUnsafe(21 * 1024 * 1024); // 21MB
     const response = await avatarRequest
       .post('/my-account/avatar')
       .attach('file', largeBuffer, 'test.jpg');
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(413);
     expect(response.body.code).toBe('guard.file_size_exceeded');
   });
 

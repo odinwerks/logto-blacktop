@@ -14,6 +14,7 @@ import {
   mockUserTotpMfaVerification,
   mockUserWebAuthnMfaVerification,
 } from '#src/__mocks__/index.js';
+import { markSecondFactorVerified } from '#src/middleware/koa-auth/authentication-context.js';
 import koaErrorHandler from '#src/middleware/koa-error-handler.js';
 import koaI18next from '#src/middleware/koa-i18next.js';
 import type Queries from '#src/tenants/Queries.js';
@@ -29,6 +30,7 @@ const { id, createdAt, ...mockWebAuthnBindMfa } = mockUserWebAuthnMfaVerificatio
 
 const mockBuildVerificationRecordByIdAndType = jest.fn(async () => ({
   isVerified: true,
+  userId: mockUser.id,
   toBindMfa: () => mockWebAuthnBindMfa,
 }));
 
@@ -41,9 +43,16 @@ await mockEsmWithActual('#src/libraries/verification.js', () => ({
   buildVerificationRecordByIdAndType: mockBuildVerificationRecordByIdAndType,
 }));
 
+const mockRevokeUserSessionsAndGrants = jest.fn(async () => {});
+
+await mockEsmWithActual('#src/libraries/session/revoke-user.js', () => ({
+  revokeUserSessionsAndGrants: mockRevokeUserSessionsAndGrants,
+}));
+
 const mockedQueries = {
   users: {
     findUserById: jest.fn(async () => mockUser),
+    findUserByWebAuthnCredential: jest.fn(async (): Promise<User | null> => null),
     updateUserById: jest.fn(async (_userId: string, data: Partial<User>) => ({
       ...mockUser,
       ...data,
@@ -60,7 +69,7 @@ const mockedQueries = {
   },
 } satisfies Partial2<Queries>;
 
-const { findUserById, updateUserById } = mockedQueries.users;
+const { findUserById, findUserByWebAuthnCredential, updateUserById } = mockedQueries.users;
 const { findDefaultSignInExperience } = mockedQueries.signInExperiences;
 
 const accountMfaRoutes = await pickDefault(import('./mfa-verifications.js'));
@@ -74,32 +83,49 @@ const expectUpdatedMfaEnabled = (enabled: boolean) => {
 
 describe('account mfa verification routes', () => {
   const tenantContext = new MockTenant(undefined, mockedQueries);
-  const accountRequest = createRequester({
-    middlewares: [koaI18next(), koaErrorHandler()],
-    authedRoutes: [
-      (router) => {
-        router.use(async (ctx, next) => {
-          ctx.auth = {
-            ...ctx.auth,
-            id: mockUser.id,
-            identityVerified: true,
-            scopes: new Set([UserScope.Identities]),
-          };
-          ctx.accountCenter = {
-            enabled: true,
-            fields: {
-              mfa: AccountCenterControlValue.Edit,
-            },
-          };
-          ctx.appendDataHookContext = jest.fn();
 
-          return next();
-        });
-      },
-      accountMfaRoutes as never,
-    ],
-    tenantContext,
-  });
+  /**
+   * A requester whose authenticated user proved a second factor (the OIDC `mfa` step-up) unless a
+   * case opts out, so tests about factor management focus on their own subject.
+   */
+  const buildAccountRequest = ({
+    secondFactorVerified = true,
+    fields = { mfa: AccountCenterControlValue.Edit },
+  }: {
+    secondFactorVerified?: boolean;
+    fields?: Record<string, AccountCenterControlValue>;
+  } = {}) =>
+    createRequester({
+      middlewares: [koaI18next(), koaErrorHandler()],
+      authedRoutes: [
+        (router) => {
+          router.use(async (ctx, next) => {
+            ctx.auth = {
+              ...ctx.auth,
+              id: mockUser.id,
+              identityVerified: true,
+              isFirstPartyClient: true,
+              scopes: new Set([UserScope.Identities]),
+              sessionUid: 'current-session',
+            };
+            if (secondFactorVerified) {
+              markSecondFactorVerified(ctx.auth);
+            }
+            ctx.accountCenter = {
+              enabled: true,
+              fields,
+            };
+            ctx.appendDataHookContext = jest.fn();
+
+            return next();
+          });
+        },
+        accountMfaRoutes as never,
+      ],
+      tenantContext,
+    });
+
+  const accountRequest = buildAccountRequest();
 
   beforeEach(() => {
     mockValidateTotpSecret.mockReturnValue(true);
@@ -480,30 +506,11 @@ describe('account mfa verification routes', () => {
     });
 
     it('should use fields.passkey for WebAuthn permission', async () => {
-      const passkeyRequest = createRequester({
-        authedRoutes: [
-          (router) => {
-            router.use(async (ctx, next) => {
-              ctx.auth = {
-                ...ctx.auth,
-                id: mockUser.id,
-                identityVerified: true,
-                scopes: new Set([UserScope.Identities]),
-              };
-              ctx.accountCenter = {
-                enabled: true,
-                fields: {
-                  mfa: AccountCenterControlValue.Off,
-                  passkey: AccountCenterControlValue.Edit,
-                },
-              };
-              ctx.appendDataHookContext = jest.fn();
-              return next();
-            });
-          },
-          accountMfaRoutes as never,
-        ],
-        tenantContext,
+      const passkeyRequest = buildAccountRequest({
+        fields: {
+          mfa: AccountCenterControlValue.Off,
+          passkey: AccountCenterControlValue.Edit,
+        },
       });
 
       findDefaultSignInExperience.mockResolvedValueOnce({
@@ -536,30 +543,11 @@ describe('account mfa verification routes', () => {
 
   describe('PATCH /api/my-account/mfa-verifications/:id/name passkey permission', () => {
     it('should use fields.passkey for permission', async () => {
-      const passkeyRequest = createRequester({
-        authedRoutes: [
-          (router) => {
-            router.use(async (ctx, next) => {
-              ctx.auth = {
-                ...ctx.auth,
-                id: mockUser.id,
-                identityVerified: true,
-                scopes: new Set([UserScope.Identities]),
-              };
-              ctx.accountCenter = {
-                enabled: true,
-                fields: {
-                  mfa: AccountCenterControlValue.Off,
-                  passkey: AccountCenterControlValue.Edit,
-                },
-              };
-              ctx.appendDataHookContext = jest.fn();
-              return next();
-            });
-          },
-          accountMfaRoutes as never,
-        ],
-        tenantContext,
+      const passkeyRequest = buildAccountRequest({
+        fields: {
+          mfa: AccountCenterControlValue.Off,
+          passkey: AccountCenterControlValue.Edit,
+        },
       });
 
       findUserById.mockResolvedValueOnce({
@@ -575,30 +563,11 @@ describe('account mfa verification routes', () => {
     });
 
     it('should reject when passkey field is not editable', async () => {
-      const passkeyRequest = createRequester({
-        authedRoutes: [
-          (router) => {
-            router.use(async (ctx, next) => {
-              ctx.auth = {
-                ...ctx.auth,
-                id: mockUser.id,
-                identityVerified: true,
-                scopes: new Set([UserScope.Identities]),
-              };
-              ctx.accountCenter = {
-                enabled: true,
-                fields: {
-                  mfa: AccountCenterControlValue.Edit,
-                  passkey: AccountCenterControlValue.ReadOnly,
-                },
-              };
-              ctx.appendDataHookContext = jest.fn();
-              return next();
-            });
-          },
-          accountMfaRoutes as never,
-        ],
-        tenantContext,
+      const passkeyRequest = buildAccountRequest({
+        fields: {
+          mfa: AccountCenterControlValue.Edit,
+          passkey: AccountCenterControlValue.ReadOnly,
+        },
       });
 
       const response = await passkeyRequest
@@ -611,30 +580,11 @@ describe('account mfa verification routes', () => {
 
   describe('DELETE /api/my-account/mfa-verifications/:id passkey permission', () => {
     it('should use fields.passkey for WebAuthn verification deletion', async () => {
-      const passkeyRequest = createRequester({
-        authedRoutes: [
-          (router) => {
-            router.use(async (ctx, next) => {
-              ctx.auth = {
-                ...ctx.auth,
-                id: mockUser.id,
-                identityVerified: true,
-                scopes: new Set([UserScope.Identities]),
-              };
-              ctx.accountCenter = {
-                enabled: true,
-                fields: {
-                  mfa: AccountCenterControlValue.Off,
-                  passkey: AccountCenterControlValue.Edit,
-                },
-              };
-              ctx.appendDataHookContext = jest.fn();
-              return next();
-            });
-          },
-          accountMfaRoutes as never,
-        ],
-        tenantContext,
+      const passkeyRequest = buildAccountRequest({
+        fields: {
+          mfa: AccountCenterControlValue.Off,
+          passkey: AccountCenterControlValue.Edit,
+        },
       });
 
       findUserById.mockResolvedValueOnce({
@@ -668,33 +618,18 @@ describe('account mfa verification routes', () => {
         })
       );
       expect(getLastUpdatePayload()).not.toHaveProperty('logtoConfig');
+      // Removing a factor revokes every other session and grant, keeping the current browser.
+      expect(mockRevokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id, {
+        keepSessionUid: 'current-session',
+      });
     });
 
     it('should reject WebAuthn deletion when passkey field is not editable', async () => {
-      const passkeyRequest = createRequester({
-        authedRoutes: [
-          (router) => {
-            router.use(async (ctx, next) => {
-              ctx.auth = {
-                ...ctx.auth,
-                id: mockUser.id,
-                identityVerified: true,
-                scopes: new Set([UserScope.Identities]),
-              };
-              ctx.accountCenter = {
-                enabled: true,
-                fields: {
-                  mfa: AccountCenterControlValue.Edit,
-                  passkey: AccountCenterControlValue.ReadOnly,
-                },
-              };
-              ctx.appendDataHookContext = jest.fn();
-              return next();
-            });
-          },
-          accountMfaRoutes as never,
-        ],
-        tenantContext,
+      const passkeyRequest = buildAccountRequest({
+        fields: {
+          mfa: AccountCenterControlValue.Edit,
+          passkey: AccountCenterControlValue.ReadOnly,
+        },
       });
 
       findUserById.mockResolvedValueOnce({
@@ -707,6 +642,155 @@ describe('account mfa verification routes', () => {
       );
 
       expect(response.status).toBe(400);
+    });
+  });
+
+  describe('second-factor step-up for MFA-enrolled users', () => {
+    const backupCodes = Array.from({ length: 10 }, (_, index) =>
+      index.toString(16).padStart(10, '0')
+    );
+    const backupCodeVerification = {
+      id: 'backup-code',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      type: MfaFactor.BackupCode as const,
+      codes: [{ code: '0123456789' }],
+    };
+
+    it('rejects adding a factor when the user has MFA and no second factor is proved', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserTotpMfaVerification],
+      });
+      // The step-up check runs before the sign-in-experience lookup, so no factor configuration
+      // is consumed here; leaving a `mockResolvedValueOnce` queued would leak into the next test.
+
+      const response = await buildAccountRequest({ secondFactorVerified: false })
+        .post('/my-account/mfa-verifications')
+        .send({ type: MfaFactor.BackupCode, codes: backupCodes });
+
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ code: 'verification_record.permission_denied' });
+      // The challenge must ask for the `mfa` class, not the first factor the caller already has.
+      expect(response.headers['www-authenticate']).toContain('acr_values="urn:logto:acr:mfa"');
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('rejects deleting a factor when the user has MFA and no second factor is proved', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserTotpMfaVerification],
+      });
+
+      const response = await buildAccountRequest({ secondFactorVerified: false }).delete(
+        `/my-account/mfa-verifications/${mockUserTotpMfaVerification.id}`
+      );
+
+      expect(response.status).toBe(401);
+      expect(updateUserById).not.toHaveBeenCalled();
+      expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
+    });
+
+    it('rejects replacing a TOTP factor when the user has MFA and no second factor is proved', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserTotpMfaVerification],
+      });
+
+      const response = await buildAccountRequest({ secondFactorVerified: false })
+        .put('/my-account/mfa-verifications/totp')
+        .send({ secret: 'new_totp_secret', code: '123456' });
+
+      expect(response.status).toBe(401);
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('rejects reading backup codes when the user has MFA and no second factor is proved', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [backupCodeVerification],
+      });
+
+      const response = await buildAccountRequest({ secondFactorVerified: false }).get(
+        '/my-account/mfa-verifications/backup-codes'
+      );
+
+      expect(response.status).toBe(401);
+    });
+
+    it('rejects reading backup codes when the account center does not enable the mfa field', async () => {
+      // The account-center gate runs before the user is read, so no user mock is queued here.
+      const response = await buildAccountRequest({
+        fields: { mfa: AccountCenterControlValue.Off },
+      }).get('/my-account/mfa-verifications/backup-codes');
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'account_center.field_not_enabled' });
+    });
+
+    it.each([
+      ['totp-secret', 'totp-secret/generate'],
+      ['backup-codes', 'backup-codes/generate'],
+    ])(
+      'rejects generating %s when the user has MFA and no second factor is proved',
+      async (_, pathname) => {
+        findUserById.mockResolvedValueOnce({
+          ...mockUser,
+          mfaVerifications: [mockUserTotpMfaVerification],
+        });
+
+        const response = await buildAccountRequest({ secondFactorVerified: false }).post(
+          `/my-account/mfa-verifications/${pathname}`
+        );
+
+        expect(response.status).toBe(401);
+      }
+    );
+
+    it('rejects a WebAuthn registration record owned by another user', async () => {
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: { ...mockSignInExperience.mfa, factors: [MfaFactor.WebAuthn] },
+      });
+      mockBuildVerificationRecordByIdAndType.mockResolvedValueOnce({
+        isVerified: true,
+        userId: 'another-user',
+        toBindMfa: () => mockWebAuthnBindMfa,
+      });
+
+      const response = await accountRequest.post('/my-account/mfa-verifications').send({
+        type: MfaFactor.WebAuthn,
+        newIdentifierVerificationRecordId: 'another_users_record',
+      });
+
+      expect(response.status).toBe(401);
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('rejects a WebAuthn credential another account already registered', async () => {
+      findDefaultSignInExperience.mockResolvedValueOnce({
+        ...mockSignInExperience,
+        mfa: { ...mockSignInExperience.mfa, factors: [MfaFactor.WebAuthn] },
+      });
+      findUserByWebAuthnCredential.mockResolvedValueOnce({
+        ...mockUser,
+        id: 'another-user',
+      });
+
+      const response = await accountRequest.post('/my-account/mfa-verifications').send({
+        type: MfaFactor.WebAuthn,
+        newIdentifierVerificationRecordId: 'replayed_record',
+      });
+
+      expect(response.status).toBe(400);
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('keeps factor enrolment available to a user without MFA and without a second factor', async () => {
+      const response = await buildAccountRequest({ secondFactorVerified: false })
+        .post('/my-account/mfa-verifications')
+        .send({ type: MfaFactor.TOTP, secret: 'totp_secret' });
+
+      expect(response.status).toBe(204);
     });
   });
 });

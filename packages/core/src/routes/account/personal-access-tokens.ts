@@ -17,7 +17,10 @@ import assertThat from '#src/utils/assert-that.js';
 import { type UserRouter, type RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import {
+  assertIdentityVerified,
+  assertSecondFactorVerifiedIfMfaEnrolled,
+} from './utils/identity-verification.js';
 
 /** The maximum number of unexpired personal access tokens a user can own via self-service. */
 const maxActivePersonalAccessTokens = 20;
@@ -53,7 +56,10 @@ const assertFieldAndScope = (
 export default function accountPersonalAccessTokenRoutes<T extends UserRouter>(
   ...[router, { queries }]: RouterInitArgs<T>
 ) {
-  const { personalAccessTokens } = queries;
+  const {
+    personalAccessTokens,
+    users: { findUserById },
+  } = queries;
   const pathname = `${accountApiPrefix}/personal-access-tokens`;
 
   router.get(
@@ -93,7 +99,12 @@ export default function accountPersonalAccessTokenRoutes<T extends UserRouter>(
         AccountCenterControlValue.Edit
       );
       await assertFirstPartyClient(queries, clientId);
-      assertIdentityVerified(ctx);
+
+      const user = await findUserById(userId);
+      // A personal access token outlives the browser session and can carry any scope the user
+      // holds, so a user who has an MFA factor enrolled must prove a second factor before
+      // minting another one.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const now = Date.now();
       assertThat(

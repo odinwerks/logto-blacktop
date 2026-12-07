@@ -1,5 +1,5 @@
 import { TemplateType } from '@logto/connector-kit';
-import { VerificationType } from '@logto/schemas';
+import { LogtoAcr, VerificationType } from '@logto/schemas';
 import type { MiddlewareType } from 'koa';
 import type { IRouterParamContext } from 'koa-router';
 
@@ -15,7 +15,10 @@ import type TenantContext from '#src/tenants/TenantContext.js';
 import { isFirstPartyClient } from '#src/utils/assert-first-party-client.js';
 import assertThat from '#src/utils/assert-that.js';
 
-import { satisfiesAuthenticationContextPolicy } from './authentication-context.js';
+import {
+  markSecondFactorVerified,
+  satisfiesAuthenticationContextPolicy,
+} from './authentication-context.js';
 import { verificationRecordIdHeader } from './constants.js';
 import { type WithAuthContext } from './types.js';
 import { extractBearerTokenFromHeaders } from './utils.js';
@@ -82,6 +85,10 @@ const getVerificationRecordResultById = async ({
  * can help, and recording it keeps those routes from looking the application up again. A
  * third-party token never reads the tenant policy, because no context would let it operate on the
  * account here.
+ *
+ * `secondFactorVerified` additionally reports whether the same fresh context reached the `mfa`
+ * class. Sensitive Account API routes require it from a user who has an MFA factor enrolled, so a
+ * stolen first-factor-only token cannot replace or remove their factors.
  */
 const getOidcIdentityVerification = async ({
   extra,
@@ -93,22 +100,31 @@ const getOidcIdentityVerification = async ({
   clientId?: string;
 }): Promise<{
   identityVerified: boolean;
+  secondFactorVerified: boolean;
   isFirstPartyClient: boolean;
   maximumAuthenticationAgeInSeconds?: number;
 }> => {
   const isFirstParty = await isFirstPartyClient(queries, clientId);
 
   if (!isFirstParty) {
-    return { identityVerified: false, isFirstPartyClient: false };
+    return { identityVerified: false, secondFactorVerified: false, isFirstPartyClient: false };
   }
 
   const maximumAuthenticationAgeInSeconds =
     await queries.accountCenters.getMaximumAuthenticationAgeInSeconds();
+  const now = Date.now();
 
   return {
     identityVerified: satisfiesAuthenticationContextPolicy(
       extra,
-      maximumAuthenticationAgeInSeconds
+      maximumAuthenticationAgeInSeconds,
+      now
+    ),
+    secondFactorVerified: satisfiesAuthenticationContextPolicy(
+      extra,
+      maximumAuthenticationAgeInSeconds,
+      now,
+      LogtoAcr.Mfa
     ),
     isFirstPartyClient: true,
     maximumAuthenticationAgeInSeconds,
@@ -166,6 +182,13 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
       isFirstPartyClient: oidcVerification.isFirstPartyClient,
       maximumAuthenticationAgeInSeconds: oidcVerification.maximumAuthenticationAgeInSeconds,
     };
+
+    // The MFA class comes from the OIDC authentication context only: a legacy verification record
+    // proves a first factor (password, email or phone code) and must not satisfy a step-up that
+    // protects an MFA-enrolled user's factors.
+    if (oidcVerification.secondFactorVerified) {
+      markSecondFactorVerified(ctx.auth);
+    }
 
     return next();
   };

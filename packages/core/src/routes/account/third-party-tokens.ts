@@ -23,6 +23,7 @@ import { decryptTokens } from '#src/utils/secret-encryption.js';
 import { type UserRouter, type RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
+import { assertIdentityVerified } from './utils/identity-verification.js';
 
 const isSocialTokenSetSecret = (
   tokenSetSecret: SocialTokenSetSecret | EnterpriseSsoTokenSetSecret
@@ -121,6 +122,9 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       // Stored provider tokens are identity data; require the same `identities` scope as the
       // other social/SSO identity endpoints.
       assertThat(scopes.has(UserScope.Identities), 'auth.forbidden', 403);
+      // Returning the decrypted provider token is a credential read: require the same recent
+      // step-up as the other sensitive Account API reads.
+      assertIdentityVerified(ctx);
 
       const tokenSetSecret = await secretsQueries.findSocialTokenSetSecretByUserIdAndTarget(
         userId,
@@ -157,6 +161,7 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       // Stored provider tokens are identity data; require the same `identities` scope as the
       // other social/SSO identity endpoints.
       assertThat(scopes.has(UserScope.Identities), 'auth.forbidden', 403);
+      assertIdentityVerified(ctx);
 
       const tokenSetSecret =
         await secretsQueries.findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId(

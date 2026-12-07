@@ -19,7 +19,10 @@ import assertThat from '../../utils/assert-that.js';
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import {
+  assertIdentityVerified,
+  assertSecondFactorVerifiedIfMfaEnrolled,
+} from './utils/identity-verification.js';
 
 export default function logtoConfigRoutes<T extends UserRouter>(...args: RouterInitArgs<T>) {
   const [router, { queries }] = args;
@@ -70,7 +73,6 @@ export default function logtoConfigRoutes<T extends UserRouter>(...args: RouterI
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
 
-      assertIdentityVerified(ctx);
       assertThat(
         scopes.has(UserScope.Identities),
         new RequestError({ code: 'auth.unauthorized', status: 401 })
@@ -84,7 +86,15 @@ export default function logtoConfigRoutes<T extends UserRouter>(...args: RouterI
         new RequestError({ code: 'account_center.field_not_editable', status: 400 })
       );
 
+      // Reject a request without recent authentication before reading the user; the second-factor
+      // check below needs the user's enrolments, this one does not.
+      assertIdentityVerified(ctx);
+
       const user = await findUserById(userId);
+      // This PATCH can turn MFA or passkey sign-in on and off, so a user who has a factor
+      // enrolled must prove a second factor before changing it.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const updatedUser = await updateUserById(userId, {
         logtoConfig: buildUpdatedUserLogtoConfig(user, ctx.guard.body),
       });

@@ -19,6 +19,7 @@ import { createContextWithRouteParameters } from '#src/utils/test-utils.js';
 
 import { MockTenant } from '../../test-utils/tenant.js';
 
+import { isSecondFactorVerified } from './authentication-context.js';
 import { verificationRecordIdHeader } from './constants.js';
 import type { WithAuthContext } from './index.js';
 
@@ -217,6 +218,54 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
     );
 
     expect(auth).toMatchObject({ identityVerified: false, isFirstPartyClient: false });
+  });
+
+  it('should mark a second factor for a fresh first-party MFA context', async () => {
+    await runMiddleware(
+      createTenantWithApplication({ isThirdParty: false }),
+      buildAccessToken({ acr: LogtoAcr.Mfa, auth_time: nowInSeconds() })
+    );
+
+    expect(isSecondFactorVerified(ctx.auth)).toBe(true);
+  });
+
+  it('should not mark a second factor for a fresh first-factor-only context', async () => {
+    await runMiddleware(
+      createTenantWithApplication({ isThirdParty: false }),
+      buildAccessToken({ acr: LogtoAcr.FirstFactor, auth_time: nowInSeconds() })
+    );
+
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+  });
+
+  it('should not mark a second factor for a stale MFA context', async () => {
+    await runMiddleware(
+      createTenantWithApplication({ isThirdParty: false }),
+      buildAccessToken({ acr: LogtoAcr.Mfa, auth_time: nowInSeconds() - 601 })
+    );
+
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+  });
+
+  it('should not mark a second factor from a legacy password verification record', async () => {
+    const auth = await runMiddleware(
+      createTenantWithApplication(
+        { isThirdParty: false },
+        {
+          type: VerificationType.Password,
+          identifier: {
+            type: AdditionalIdentifier.UserId,
+            value: mockAccessToken.accountId,
+          },
+          verified: true,
+        }
+      ),
+      buildAccessToken({ some: 'claim' }),
+      'verification-record-id'
+    );
+
+    expect(auth).toMatchObject({ identityVerified: true });
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
   });
 
   it('should keep the legacy verification record path working', async () => {

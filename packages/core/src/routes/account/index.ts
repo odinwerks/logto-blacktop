@@ -17,6 +17,7 @@ import {
   isMfaRequiredByUser,
   isNoSkipMfaPolicy,
 } from '#src/libraries/sign-in-experience/mfa-policy.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import { buildUserPasswordPayloadFromPassword } from '#src/libraries/user.utils.js';
 import koaGuard from '#src/middleware/koa-guard.js';
 import { assertFirstPartyClient } from '#src/utils/assert-first-party-client.js';
@@ -43,7 +44,7 @@ import accountUserAssetsRoutes from './user-assets.js';
 import { getAccountCenterFilteredProfile, getScopedProfile } from './utils/get-scoped-profile.js';
 import {
   assertIdentityVerified,
-  assertIdentityVerifiedIfRequired,
+  assertSecondFactorVerifiedIfMfaEnrolled,
 } from './utils/identity-verification.js';
 
 export default function accountRoutes<T extends UserRouter>(...args: RouterInitArgs<T>) {
@@ -202,13 +203,16 @@ export default function accountRoutes<T extends UserRouter>(...args: RouterInitA
       status: [204, 400, 401, 403, 422],
     }),
     async (ctx, next) => {
-      const { id: userId, clientId } = ctx.auth;
+      const { id: userId, clientId, sessionUid } = ctx.auth;
       const { password } = ctx.guard.body;
 
       await assertFirstPartyClient(queries, clientId);
 
       const user = await findUserById(userId);
-      assertIdentityVerifiedIfRequired(ctx, user);
+      // A password change is a credential change even for a user with no password yet, so it
+      // always requires recent authentication. The legacy skip for users without a security
+      // verification method let a stolen token set the first credential on a social-only account.
+      assertIdentityVerified(ctx);
 
       const { fields } = ctx.accountCenter;
       assertThat(
@@ -224,6 +228,10 @@ export default function accountRoutes<T extends UserRouter>(...args: RouterInitA
         userId,
         await buildUserPasswordPayloadFromPassword(password)
       );
+
+      // The password is a credential the other sessions were authorized by: revoke every other
+      // session and grant, keeping only the browser that performed the change.
+      await revokeUserSessionsAndGrants(queries, userId, { keepSessionUid: sessionUid });
 
       ctx.appendDataHookContext('User.Data.Updated', { user: updatedUser });
 
@@ -277,7 +285,6 @@ export default function accountRoutes<T extends UserRouter>(...args: RouterInitA
     async (ctx, next) => {
       const { id: userId, scopes, clientId } = ctx.auth;
 
-      assertIdentityVerified(ctx);
       assertThat(
         scopes.has(UserScope.Identities),
         new RequestError({ code: 'auth.unauthorized', status: 401 })
@@ -292,6 +299,10 @@ export default function accountRoutes<T extends UserRouter>(...args: RouterInitA
       );
 
       const user = await findUserById(userId);
+      // MFA settings decide whether the account keeps requiring its factors on sign-in, so a user
+      // who has one enrolled must prove a second factor before changing them.
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const existingMfaData = userMfaDataGuard.safeParse(user.logtoConfig[userMfaDataKey]);
 
       const updatedUser = await updateUserById(userId, {

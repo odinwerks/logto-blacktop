@@ -47,13 +47,17 @@ const thirdPartyTokensRoutes = await pickDefault(import('./third-party-tokens.js
 describe('account third-party token route authorization', () => {
   const tenantContext = new MockTenant(undefined, mockedQueries, undefined, mockedLibraries);
 
-  const buildRequester = (scopes: Set<string>, clientId?: string) =>
+  const buildRequester = (
+    scopes: Set<string>,
+    clientId?: string,
+    identityVerified = true
+  ) =>
     createRequester({
       middlewares: [koaI18next(), koaErrorHandler()],
       authedRoutes: [
         (router) => {
           router.use(async (ctx, next) => {
-            ctx.auth = { ...ctx.auth, id: mockUser.id, identityVerified: true, scopes, clientId };
+            ctx.auth = { ...ctx.auth, id: mockUser.id, identityVerified, scopes, clientId };
             return next();
           });
         },
@@ -114,6 +118,30 @@ describe('account third-party token route authorization', () => {
         mockUser.id,
         'sso-conn'
       );
+    });
+  });
+
+  describe('without recent identity verification', () => {
+    const request = buildRequester(
+      new Set(['openid', UserScope.Identities]),
+      undefined,
+      false
+    );
+
+    it('rejects GET social access-token without reading the stored secret', async () => {
+      const response = await request.get('/my-account/identities/google/access-token');
+
+      expect(response.status).toBe(401);
+      expect(response.body).toHaveProperty('code', 'verification_record.permission_denied');
+      expect(findSocialTokenSetSecretByUserIdAndTarget).not.toHaveBeenCalled();
+    });
+
+    it('rejects GET enterprise SSO access-token without reading the stored secret', async () => {
+      const response = await request.get('/my-account/sso-identities/sso-conn/access-token');
+
+      expect(response.status).toBe(401);
+      expect(response.body).toHaveProperty('code', 'verification_record.permission_denied');
+      expect(findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId).not.toHaveBeenCalled();
     });
   });
 
