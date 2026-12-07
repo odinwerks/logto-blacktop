@@ -88,7 +88,7 @@ describe('me user-assets routes', () => {
     expect(response.body.code).toBe('guard.invalid_input');
   });
 
-  it('POST /user-assets should return 400 when file exceeds max size', async () => {
+  it('POST /user-assets should return 413 when file exceeds max size', async () => {
     // eslint-disable-next-line @silverhand/fp/no-mutation
     SystemContext.shared.storageProviderConfig = {
       provider: StorageProvider.S3Storage,
@@ -98,9 +98,11 @@ describe('me user-assets routes', () => {
       accessSecretKey: 'secret',
     };
 
+    // MaxUploadFileSize is 20MB (20 * 1024 * 1024 bytes). The upload parser rejects a larger body
+    // with 413 before the route's own size guard runs, so that is the status to expect.
     const largeBuffer = Buffer.allocUnsafe(21 * 1024 * 1024);
     const response = await meRequest.post('/user-assets').attach('file', largeBuffer, 'test.zip');
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(413);
     expect(response.body.code).toBe('guard.file_size_exceeded');
   });
 

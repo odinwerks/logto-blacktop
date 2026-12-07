@@ -89,7 +89,9 @@ describe('POST /sign-in-exp/default/custom-ui-assets', () => {
       .post('/sign-in-exp/default/custom-ui-assets')
       .attach('file', largeBuffer, { filename: 'ui.zip', contentType: 'application/zip' });
 
-    expect(response.status).toBe(400);
+    // The upload parser rejects the oversized body with 413 before the route's own size
+    // guard runs.
+    expect(response.status).toBe(413);
   });
 
   it('should return 500 if storage not configured', async () => {
