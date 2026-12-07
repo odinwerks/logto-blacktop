@@ -28,7 +28,9 @@ COPY . .
 # Pinned to the submodule gitlink commit — keep in sync with
 # `git ls-tree HEAD packages/connectors/connector-ubill-sms`. A mutable branch ref would
 # make the build non-reproducible and let remote changes ship unreviewed.
-ARG ubill_connector_sha=d897a31519cd15257d6f0678a56f33dc5488345b
+# The pinned commit carries the SSRF guard and is pushed to the submodule
+# remote (branch ubill-blacktop-extended), so a non-recursive build can fetch it.
+ARG ubill_connector_sha=a6d00d81b0289d6c0eec11e70018e00ec2a8a00c
 RUN if [ ! -f packages/connectors/connector-ubill-sms/package.json ]; then \
       echo "Submodule 'packages/connectors/connector-ubill-sms' not in build context; fetching pinned revision"; \
       mkdir -p packages/connectors/connector-ubill-sms; \
