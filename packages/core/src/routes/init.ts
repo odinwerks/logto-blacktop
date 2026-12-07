@@ -32,7 +32,7 @@ import domainRoutes from './domain.js';
 import emailTemplateRoutes from './email-template/index.js';
 import experienceApiRoutes from './experience/index.js';
 import hookRoutes from './hook.js';
-import interactionRoutes from './interaction/index.js';
+import legacyConsentRoutes from './interaction/consent-only.js';
 import logRoutes from './log.js';
 import logtoConfigRoutes from './logto-config/index.js';
 import oneTimeTokenRoutes from './one-time-tokens.js';
@@ -61,16 +61,13 @@ import wellKnownRoutes from './well-known/index.js';
 import wellKnownOpenApiRoutes from './well-known/well-known.openapi.js';
 
 const createRouters = (tenant: TenantContext) => {
-  const interactionRouter: AnonymousRouter = new Router();
   /**
-   * @deprecated Legacy `/api/interaction` endpoints are frozen and replaced by `/api/experience`.
-   * What they support today stays working with no new rules or behavior changes:
-   * - Supported MFA: binding and verifying TOTP, WebAuthn, and backup codes, and skipping under an
-   *   optional policy.
-   * - Not supported and not planned: email/SMS MFA, adaptive MFA, trusted devices, requested ACR,
-   *   `enabled: false`, and the "verify an existing factor before binding a new one" guard.
+   * Legacy `/api/interaction` endpoints are retired. The sign-in experience still calls
+   * `GET`/`POST /api/interaction/consent`, so only the consent routes stay mounted; every other
+   * legacy interaction route is no longer registered and answers 404.
    */
-  interactionRoutes(interactionRouter, tenant);
+  const interactionConsentRouter: AnonymousRouter = new Router();
+  legacyConsentRoutes(interactionConsentRouter, tenant);
 
   const experienceRouter: AnonymousRouter = new Router();
   experienceRouter.use(koaAuditLog(tenant.queries));
@@ -140,7 +137,7 @@ const createRouters = (tenant: TenantContext) => {
   samlApplicationAnonymousRoutes(anonymousRouter, tenant);
 
   // File-serving proxies are mounted publicly but excluded from the swagger document: they
-  // stream stored objects rather than JSON management APIs (see interactionRouter exclusion).
+  // stream stored objects rather than JSON management APIs (see interactionConsentRouter exclusion).
   const servingRouter: AnonymousRouter = new Router();
   appAssetsServeRoutes(servingRouter, tenant);
 
@@ -161,7 +158,7 @@ const createRouters = (tenant: TenantContext) => {
 
   return [
     experienceRouter,
-    interactionRouter,
+    interactionConsentRouter,
     respondentVerificationRouter,
     managementRouter,
     anonymousRouter,
