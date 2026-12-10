@@ -14,7 +14,7 @@ ENV NODE_OPTIONS=--max-old-space-size=4096
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 ### Install toolchain ###
-RUN npm add --location=global pnpm@^12.0.0
+RUN npm add --location=global pnpm@12.28.0
 # https://github.com/nodejs/docker-node/blob/main/docs/BestPractices.md#node-gyp-alpine
 RUN apk add --no-cache python3 make g++ rsync git
 
@@ -45,6 +45,16 @@ RUN if [ ! -f packages/connectors/connector-ubill-sms/package.json ]; then \
 # Reuse the pnpm store between BuildKit runs to reduce duplicate downloads/writes.
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store pnpm i
 
+# vite requires a sass implementation resolvable from each workspace package root
+# (account/console/experience compile .scss). None is declared in the tree, and
+# pnpm >= 12.25 no longer auto-attaches vite's optional-peer sass. Add the exact
+# version already pinned by the committed lockfile at the WORKSPACE ROOT so every
+# package resolves it via the root node_modules walk-up. This mutates only the
+# container's copy of package.json/pnpm-lock.yaml; the dev dependency is dropped
+# again by the --prod prune step below.
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+  pnpm add -w -D --save-exact --ignore-scripts sass@1.77.8
+
 ### Set if dev features enabled ###
 ARG dev_features_enabled
 ENV DEV_FEATURES_ENABLED=${dev_features_enabled}
@@ -59,7 +69,11 @@ ENV APPLICATIONINSIGHTS_CONNECTION_STRING=${applicationinsights_connection_strin
 ARG logto_oss_survey_endpoint=
 ENV LOGTO_OSS_SURVEY_ENDPOINT=${logto_oss_survey_endpoint}
 
-RUN pnpm -r build
+# Build only what the deployed image needs. The demo apps were retired from core
+# (commit d9838dd8e0) and nothing consumes their dist, so exclude them from the
+# build scope instead of shipping dead code. (The live scss packages — account,
+# console, experience — are covered by the root sass added above.)
+RUN pnpm --filter './packages/**' --filter '!./packages/demo-app' --filter '!./packages/device-demo-app' -r build
 
 ### Add official connectors ###
 ARG additional_connector_args
