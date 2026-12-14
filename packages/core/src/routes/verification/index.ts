@@ -14,6 +14,7 @@ import {
 import { z } from 'zod';
 
 import koaGuard from '#src/middleware/koa-guard.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
 import { assertFirstPartyClient } from '#src/utils/assert-first-party-client.js';
 import { resolveMessageLocale } from '#src/utils/i18n.js';
@@ -160,8 +161,8 @@ export default function verificationRoutes<T extends UserRouter>(
         await buildMessageRateGuard(queries),
         {
           ...messageRateLimit,
-          // `ctx.ip` is Koa's alias for `ctx.request.ip`; enables the per-IP cap on this path.
-          ip: ctx.ip,
+          // Use the nearest trusted proxy hop, never the attacker-controlled leftmost XFF value.
+          ip: getTrustedClientIp(ctx.request),
           onRateLimited: () => {
             ctx.appendExceptionHookContext('Message.RateLimited', messageRateLimit);
           },

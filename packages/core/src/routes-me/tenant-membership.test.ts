@@ -16,19 +16,17 @@ const revokeConsoleAccess = jest.fn();
 
 /** Runs the membership callback against a fake transaction, bypassing the database. */
 const run = jest.fn(
-  async (
-    _tenant: unknown,
-    callback: (membership: unknown) => Promise<unknown>
-  ): Promise<unknown> =>
+  async (_tenant: unknown, callback: (membership: unknown) => Promise<unknown>): Promise<unknown> =>
     callback({
       organizations: { relations: { usersRoles: { getUserScopes } } },
       consoleAccess: { revoke: revokeConsoleAccess },
     })
 );
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-assertions
 const queries = {} as TenantContext['queries'];
 
-const buildTenant = (id: string) => ({ id, queries }) as Pick<TenantContext, 'id' | 'queries'>;
+const buildTenant = (id: string): Pick<TenantContext, 'id' | 'queries'> => ({ id, queries });
 
 const sync = async (id: string, organizationId: string) =>
   syncTenantConsoleAccess(buildTenant(id), organizationId, 'user-id', run as never);
@@ -44,18 +42,18 @@ describe('syncTenantConsoleAccess', () => {
     jest.clearAllMocks();
   });
 
-  it('does nothing outside the admin tenant', async () => {
+  it('revokes organization credentials outside the admin tenant without changing Console access', async () => {
     await sync(defaultTenantId, tenantOrganizationId);
 
     expect(run).not.toHaveBeenCalled();
-    expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(queries, 'user-id');
   });
 
-  it('does nothing for an organization other than the tenant one', async () => {
+  it('revokes organization credentials for an organization other than the tenant one', async () => {
     await sync('admin', 'other-org');
 
     expect(run).not.toHaveBeenCalled();
-    expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(queries, 'user-id');
   });
 
   it('keeps Console access while the member can write tenant data', async () => {

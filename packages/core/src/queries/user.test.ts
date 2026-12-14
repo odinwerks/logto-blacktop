@@ -30,6 +30,7 @@ const {
   hasUserWithIdentity,
   hasUserWithPhone,
   updateUserById,
+  updateUserWebAuthnMfaVerification,
   updateUserTotpMfaVerificationLastUsed,
   consumeUserBackupCode,
   deleteUserById,
@@ -343,6 +344,122 @@ describe('user query', () => {
 
     await expect(updateUserById(id, { username })).resolves.toEqual(databaseValue);
   });
+
+  it('updateUserWebAuthnMfaVerification advances the counter only from a lower stored value', async () => {
+    const id = 'foo';
+    const mfaVerificationId = 'webauthn-id';
+    const rpId = 'example.com';
+    const newCounter = 3_000_000_000;
+    const lastUsedAt = '2024-01-01T00:00:00.000Z';
+    const expectSql = sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = $1 and item->>'type' = $2
+              then item || jsonb_build_object(
+                'rpId', coalesce(item->>'rpId', $3),
+                'lastUsedAt', $4::text,
+                'counter', coalesce($5::bigint, (item->>'counter')::bigint)
+              )
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = $6
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = $7
+            and item->>'type' = $8
+            and case
+              when jsonb_typeof(item->'counter') = 'number'
+                then (item->>'counter')::bigint < $9::bigint
+              else false
+            end
+        )
+      returning *
+    `;
+
+    mockQuery.mockImplementationOnce(async (sql, values) => {
+      expectSqlAssert(sql, expectSql.sql);
+      expect(values).toEqual([
+        mfaVerificationId,
+        MfaFactor.WebAuthn,
+        rpId,
+        lastUsedAt,
+        newCounter,
+        id,
+        mfaVerificationId,
+        MfaFactor.WebAuthn,
+        newCounter,
+      ]);
+
+      return createMockQueryResult([databaseValue]);
+    });
+
+    await expect(
+      updateUserWebAuthnMfaVerification(id, mfaVerificationId, rpId, newCounter, lastUsedAt)
+    ).resolves.toEqual(databaseValue);
+  });
+
+  it.each([undefined, 0])(
+    'updateUserWebAuthnMfaVerification refreshes counterless metadata without a counter guard (%s)',
+    async (newCounter) => {
+      const id = 'foo';
+      const mfaVerificationId = 'webauthn-id';
+      const rpId = 'example.com';
+      const lastUsedAt = '2024-01-01T00:00:00.000Z';
+      const expectSql = sql`
+        update ${table}
+        set ${fields.mfaVerifications} = (
+          select jsonb_agg(
+            case
+              when item->>'id' = $1 and item->>'type' = $2
+                then item || jsonb_build_object(
+                  'rpId', coalesce(item->>'rpId', $3),
+                  'lastUsedAt', $4::text,
+                  'counter', coalesce($5::bigint, (item->>'counter')::bigint)
+                )
+              else item
+            end
+            order by ordinal
+          )
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+        )
+        where ${fields.id} = $6
+          and exists (
+            select 1
+            from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+            where item->>'id' = $7
+              and item->>'type' = $8
+          )
+        returning *
+      `;
+
+      mockQuery.mockImplementationOnce(async (sql, values) => {
+        expectSqlAssert(sql, expectSql.sql);
+        expect(values).toEqual([
+          mfaVerificationId,
+          MfaFactor.WebAuthn,
+          rpId,
+          lastUsedAt,
+          null,
+          id,
+          mfaVerificationId,
+          MfaFactor.WebAuthn,
+        ]);
+
+        return createMockQueryResult([databaseValue]);
+      });
+
+      await expect(
+        updateUserWebAuthnMfaVerification(id, mfaVerificationId, rpId, newCounter, lastUsedAt)
+      ).resolves.toEqual(databaseValue);
+    }
+  );
 
   it('updateUserTotpMfaVerificationLastUsed', async () => {
     const id = 'foo';

@@ -15,6 +15,7 @@ import { sha256 } from 'hash-wasm';
 import RequestError from '#src/errors/RequestError/index.js';
 import { type WithI18nContext } from '#src/middleware/koa-i18next.js';
 import { type WithHookContext } from '#src/middleware/koa-management-api-hooks.js';
+import { getTrustedClientIp, type ClientIpRequest } from '#src/sentinel/client-ip.js';
 import type Queries from '#src/tenants/Queries.js';
 import { getConsoleLogFromContext } from '#src/utils/console.js';
 
@@ -223,8 +224,9 @@ export async function withSentinel<T>(
     payload,
   }: {
     // `ip` is optional so library-level callers and tests can pass a bare i18n/hook context; the
-    // per-IP budget below is simply skipped when it is absent.
-    ctx: WithI18nContext & WithHookContext & { ip?: string };
+    // per-IP budget below is simply skipped when it is absent. HTTP callers resolve the address
+    // from request metadata so the leftmost X-Forwarded-For entry cannot mint fresh buckets.
+    ctx: WithI18nContext & WithHookContext & { ip?: string; request?: ClientIpRequest };
     sentinel: Sentinel;
     queries: Queries;
     action: SentinelActivityAction;
@@ -256,11 +258,13 @@ export async function withSentinel<T>(
 
   // Per-IP budget, beyond the per-identifier lockout above. Checked for successes too: answering
   // differently based on the verification result would tell a caller which identifiers exist.
-  if (ctx.ip) {
+  const clientIp = ctx.request ? getTrustedClientIp(ctx.request) : ctx.ip;
+
+  if (clientIp) {
     const overIpBudget = await consumeRateBudget({
       queries,
       scope: 'verification-failures',
-      subject: `ip:${ctx.ip}`,
+      subject: `ip:${clientIp}`,
       action,
       windowSeconds: passwordFailureIpLimit.windowSeconds,
       max: passwordFailureIpLimit.max,

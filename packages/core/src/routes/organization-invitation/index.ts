@@ -10,6 +10,7 @@ import { z } from 'zod';
 import RequestError from '#src/errors/RequestError/index.js';
 import { buildManagementApiContext, truncateMembershipDelta } from '#src/libraries/hook/utils.js';
 import koaGuard from '#src/middleware/koa-guard.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import SchemaRouter from '#src/utils/SchemaRouter.js';
 import assertThat from '#src/utils/assert-that.js';
 
@@ -82,7 +83,11 @@ export default function organizationInvitationRoutes<T extends ManagementApiRout
         })
       );
 
-      ctx.body = await organizationInvitations.insert(body, messagePayload, ctx.request.ip);
+      ctx.body = await organizationInvitations.insert(
+        body,
+        messagePayload,
+        getTrustedClientIp(ctx.request)
+      );
       ctx.status = 201;
       return next();
     }
@@ -114,7 +119,7 @@ export default function organizationInvitationRoutes<T extends ManagementApiRout
           ...templateContext,
           ...body,
         },
-        ctx.request.ip
+        getTrustedClientIp(ctx.request)
       );
       ctx.status = 204;
       return next();

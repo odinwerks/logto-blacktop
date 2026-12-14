@@ -62,8 +62,15 @@ const createTenantWithApplication = (
   verificationRecordsData?: Record<string, unknown>,
   maximumAuthenticationAgeInSeconds?: number,
   recordUserId: string | undefined = mockAccessToken.accountId
-) =>
-  new MockTenant(provider, {
+) => {
+  const record = {
+    id: 'verification-record-id',
+    userId: recordUserId,
+    data: verificationRecordsData,
+    expiresAt: Date.now() + 60_000,
+  };
+
+  return new MockTenant(provider, {
     applications: {
       findApplicationById: jest.fn(async () => {
         if (!application) {
@@ -80,15 +87,12 @@ const createTenantWithApplication = (
     },
     ...(verificationRecordsData && {
       verificationRecords: {
-        findActiveVerificationRecordById: jest.fn(async (id: string) => ({
-          id,
-          userId: recordUserId,
-          data: verificationRecordsData,
-          expiresAt: Date.now() + 60_000,
-        })),
+        findActiveVerificationRecordById: jest.fn(async () => record),
+        consumeActiveVerificationRecordByIdAndUserId: jest.fn(async () => record),
       },
     }),
   } as unknown as Partial2<Queries>);
+};
 
 /** A token whose client is the given first-party or third-party application. */
 const buildAccessToken = (extra: unknown, clientId = mockAccessToken.clientId) => ({
@@ -331,6 +335,54 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
     }
   );
 
+  it('allows only one concurrent use of a second-factor verification record', async () => {
+    const recordData = {
+      type: VerificationType.TOTP,
+      userId: mockAccessToken.accountId,
+      verified: true,
+    };
+    const tenant = createTenantWithApplication({ isThirdParty: false }, recordData);
+    const consume = tenant.queries.verificationRecords
+      .consumeActiveVerificationRecordByIdAndUserId as jest.Mock;
+    consume
+      .mockResolvedValueOnce({
+        id: 'verification-record-id',
+        userId: mockAccessToken.accountId,
+        data: recordData,
+        expiresAt: Date.now() + 60_000,
+      })
+      .mockResolvedValueOnce(null);
+    Sinon.stub(provider.AccessToken, 'find').resolves(buildAccessToken({ some: 'claim' }));
+
+    const createRequestContext = (): WithAuthContext<Context & IRouterParamContext> => ({
+      ...baseCtx,
+      request: {
+        ...baseCtx.request,
+        headers: {
+          authorization: 'Bearer access_token',
+          [verificationRecordIdHeader]: 'verification-record-id',
+        },
+      },
+      auth: {
+        type: 'user',
+        id: '',
+        scopes: new Set(),
+      },
+    });
+    const firstCtx = createRequestContext();
+    const secondCtx = createRequestContext();
+
+    await Promise.all([
+      koaOidcAuth(tenant)(firstCtx, next),
+      koaOidcAuth(tenant)(secondCtx, next),
+    ]);
+
+    const authResults = [firstCtx.auth, secondCtx.auth];
+    expect(authResults.filter((auth) => auth.identityVerified)).toHaveLength(1);
+    expect(authResults.filter((auth) => isSecondFactorVerified(auth))).toHaveLength(1);
+    expect(consume).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [
       'EmailVerificationCode (UserPermissionValidation)',
@@ -447,14 +499,18 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
   ])(
     'should set neither identityVerified nor second factor for %s',
     async (_, recordData) => {
+      const tenant = createTenantWithApplication({ isThirdParty: false }, recordData);
       const auth = await runMiddleware(
-        createTenantWithApplication({ isThirdParty: false }, recordData),
+        tenant,
         buildAccessToken({ some: 'claim' }),
         'verification-record-id'
       );
 
       expect(auth).toMatchObject({ identityVerified: false });
       expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+      expect(
+        tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+      ).not.toHaveBeenCalled();
     }
   );
 
@@ -487,35 +543,43 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
   ])(
     'should not mark second factor for a third-party client even with a verified %s record',
     async (_, recordData) => {
+      const tenant = createTenantWithApplication({ isThirdParty: true }, recordData);
       const auth = await runMiddleware(
-        createTenantWithApplication({ isThirdParty: true }, recordData),
+        tenant,
         buildAccessToken({ some: 'claim' }),
         'verification-record-id'
       );
 
       expect(auth).toMatchObject({ isFirstPartyClient: false });
       expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+      expect(
+        tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+      ).not.toHaveBeenCalled();
     }
   );
 
   it('should not verify identity or second factor when a 2FA record belongs to another user', async () => {
+    const tenant = createTenantWithApplication(
+      { isThirdParty: false },
+      {
+        type: VerificationType.TOTP,
+        userId: 'otherUser',
+        verified: true,
+      },
+      undefined,
+      'otherUser'
+    );
     const auth = await runMiddleware(
-      createTenantWithApplication(
-        { isThirdParty: false },
-        {
-          type: VerificationType.TOTP,
-          userId: 'otherUser',
-          verified: true,
-        },
-        undefined,
-        'otherUser'
-      ),
+      tenant,
       buildAccessToken({ some: 'claim' }),
       'verification-record-id'
     );
 
     expect(auth).toMatchObject({ identityVerified: false });
     expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
   });
 
   it('should not verify identity or second factor when the verification record is expired or missing', async () => {
@@ -530,6 +594,7 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
       },
       verificationRecords: {
         findActiveVerificationRecordById: jest.fn(async () => undefined),
+        consumeActiveVerificationRecordByIdAndUserId: jest.fn(),
       },
     } as unknown as Partial2<Queries>);
 
@@ -541,5 +606,8 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
 
     expect(auth).toMatchObject({ identityVerified: false });
     expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
   });
 });

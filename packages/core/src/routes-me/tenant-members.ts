@@ -5,8 +5,8 @@ import {
 } from '@logto/schemas';
 import { z } from 'zod';
 
-import koaGuard from '#src/middleware/koa-guard.js';
 import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
+import koaGuard from '#src/middleware/koa-guard.js';
 import type { RouterInitArgs } from '#src/routes/types.js';
 
 import { withTenantMembership } from './tenant-membership.js';

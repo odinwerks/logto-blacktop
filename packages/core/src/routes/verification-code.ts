@@ -6,6 +6,7 @@ import {
 } from '@logto/schemas';
 
 import koaGuard from '#src/middleware/koa-guard.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
 
 import type { ManagementApiRouter, RouterInitArgs } from './types.js';
@@ -27,16 +28,17 @@ export default function verificationCodeRoutes<T extends ManagementApiRouter>(
     }),
     async (ctx, next) => {
       const recipient = 'email' in ctx.guard.body ? ctx.guard.body.email : ctx.guard.body.phone;
+      const clientIp = getTrustedClientIp(ctx.request);
       // Create the passcode inside `send` so a rate-limited request neither creates a passcode nor
       // deletes the recipient's existing unconsumed one (createPasscode replaces prior codes).
       const send = async () => {
         const code = await createPasscode(undefined, codeType, ctx.guard.body);
-        return sendPasscode(code, { ip: ctx.request.ip });
+        return sendPasscode(code, { ip: clientIp });
       };
 
       await withMessageRateGuard(
         await buildMessageRateGuard(queries),
-        { action: SentinelActivityAction.VerificationCodeSend, recipient, ip: ctx.ip },
+        { action: SentinelActivityAction.VerificationCodeSend, recipient, ip: clientIp },
         send
       );
 

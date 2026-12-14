@@ -86,18 +86,21 @@ const unverifiedRecordResult: VerificationRecordResult = {
 
 /**
  * Checks whether the verification record exists, belongs to the given user, and can be used for
- * user permission verification (first-factor or second-factor step-up).
+ * user permission verification (first-factor or second-factor step-up). A qualifying record is
+ * consumed atomically; only the request whose delete returns the row receives verification.
  */
 const getVerificationRecordResultById = async ({
   id,
   queries,
   libraries,
   userId,
+  isFirstPartyClient,
 }: {
   id: string;
   queries: Queries;
   libraries: Libraries;
   userId: string;
+  isFirstPartyClient: boolean;
 }): Promise<VerificationRecordResult> => {
   const record = await queries.verificationRecords.findActiveVerificationRecordById(id);
   if (record?.userId !== userId) {
@@ -117,6 +120,23 @@ const getVerificationRecordResultById = async ({
   const secondFactorVerified = isSecondFactorPermissionVerificationRecord(instance);
   const identityVerified =
     secondFactorVerified || isFirstFactorPermissionVerificationRecord(instance);
+
+  if (!identityVerified) {
+    return unverifiedRecordResult;
+  }
+
+  // A third-party caller cannot use this record for step-up. Preserve the existing identity flag
+  // without letting a failed third-party attempt consume the user's valid record.
+  if (!isFirstPartyClient) {
+    return { identityVerified, secondFactorVerified };
+  }
+
+  const consumedRecord =
+    await queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId(id, userId);
+
+  if (!consumedRecord) {
+    return unverifiedRecordResult;
+  }
 
   return { identityVerified, secondFactorVerified };
 };
@@ -197,6 +217,14 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
     assertThat(accountId, new RequestError({ code: 'auth.unauthorized', status: 401 }));
     assertThat(scopes.has('openid'), new RequestError({ code: 'auth.forbidden', status: 403 }));
 
+    // OIDC step-up authentication: a token minted by a recent qualifying authentication lets a
+    // first-party application operate on the account without a separate verification record.
+    const oidcVerification = await getOidcIdentityVerification({
+      extra: accessToken.extra,
+      queries: tenant.queries,
+      clientId,
+    });
+
     const verificationRecordId = request.headers[verificationRecordIdHeader];
     const recordVerification =
       typeof verificationRecordId === 'string'
@@ -205,16 +233,9 @@ export default function koaOidcAuth<StateT, ContextT extends IRouterParamContext
             queries: tenant.queries,
             libraries: tenant.libraries,
             userId: accountId,
+            isFirstPartyClient: oidcVerification.isFirstPartyClient,
           })
         : unverifiedRecordResult;
-
-    // OIDC step-up authentication: a token minted by a recent qualifying authentication lets a
-    // first-party application operate on the account without a separate verification record.
-    const oidcVerification = await getOidcIdentityVerification({
-      extra: accessToken.extra,
-      queries: tenant.queries,
-      clientId,
-    });
 
     ctx.auth = {
       type: 'user',

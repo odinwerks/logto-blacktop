@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
 import koaGuard from '#src/middleware/koa-guard.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
 import assertThat from '#src/utils/assert-that.js';
 
@@ -66,7 +67,7 @@ export default function newPasswordIdentityVerificationRoutes<
       // per-identifier lockout to trip. Gate the hashing itself, per caller and per tenant, before
       // it runs.
       const budgets = [
-        { subject: `ip:${ctx.ip}`, max: 20 },
+        { subject: `ip:${getTrustedClientIp(ctx.request)}`, max: 20 },
         // A tenant-wide backstop that survives an attacker rotating source addresses.
         { subject: 'global', max: 500 },
       ];
@@ -82,10 +83,7 @@ export default function newPasswordIdentityVerificationRoutes<
           record: true,
         });
 
-        assertThat(
-          !overBudget,
-          new RequestError({ code: 'request.rate_limited', status: 429 })
-        );
+        assertThat(!overBudget, new RequestError({ code: 'request.rate_limited', status: 429 }));
       }
 
       const newPasswordIdentityVerification = NewPasswordIdentityVerification.create(

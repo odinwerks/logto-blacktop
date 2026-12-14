@@ -44,22 +44,25 @@ describe('WebAuthnVerification', () => {
   const rpId = 'example.com';
 
   const findUserById = jest.fn().mockResolvedValue(mockUser);
-  const updateUserById = jest.fn();
+  const updateUserWebAuthnMfaVerification = jest.fn().mockResolvedValue(mockUser);
   const findDefaultAccountCenter = jest
     .fn()
     .mockResolvedValue({ webauthnRelatedOrigins: [] as string[] });
 
   const tenant = new MockTenant(undefined, {
-    users: { findUserById, updateUserById },
+    users: { findUserById, updateUserWebAuthnMfaVerification },
     accountCenters: { findDefaultAccountCenter },
   });
 
   const baseCtx: WithLogContext = {
     ...createContextWithRouteParameters({
-      url: 'https://example.com/path',
+      url: '/path',
       encrypted: true,
       host: rpId,
     }),
+    // The mock context does not derive a usable ctx.URL from host + url; pin it like the
+    // sibling tests do so the expected RP ID is the plain hostname.
+    URL: new URL(`https://${rpId}/path`),
     ...createMockLogContext(),
   };
 
@@ -152,20 +155,46 @@ describe('WebAuthnVerification', () => {
         id: mockUserWebAuthnMfaVerification.credentialId,
       });
 
-      // Persisted backfill: rpId set to hostname and counter updated
-      expect(updateUserById).toHaveBeenCalledWith(userId, {
-        mfaVerifications: [
-          expect.objectContaining({
-            id: mockUserWebAuthnMfaVerification.id,
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            rpId: expect.any(String),
-            counter: 2,
-            type: MfaFactor.WebAuthn,
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            lastUsedAt: expect.any(String),
-          }),
-        ],
+      // The query performs the rpId backfill and counter advance atomically.
+      expect(updateUserWebAuthnMfaVerification).toHaveBeenCalledWith(
+        userId,
+        mockUserWebAuthnMfaVerification.id,
+        rpId,
+        2
+      );
+      expect(verification.isVerified).toBe(true);
+    });
+
+    it('should refresh metadata for a counterless authenticator without advancing its counter', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserWebAuthnMfaVerification],
       });
+      verifyAuthenticationResponse.mockResolvedValueOnce({
+        verified: true,
+        authenticationInfo: { newCounter: 0 },
+      });
+
+      const verification = new WebAuthnVerification(tenant.libraries, tenant.queries, {
+        id: 'v-id',
+        userId,
+        type: VerificationType.WebAuthn,
+        verified: false,
+        authenticationChallenge: 'auth-challenge',
+      });
+
+      await verification.verifyWebAuthnAuthentication(baseCtx, {
+        ...mockWebAuthnVerificationPayload,
+        id: mockUserWebAuthnMfaVerification.credentialId,
+      });
+
+      expect(updateUserWebAuthnMfaVerification).toHaveBeenCalledWith(
+        userId,
+        mockUserWebAuthnMfaVerification.id,
+        rpId,
+        0
+      );
+      expect(verification.isVerified).toBe(true);
     });
 
     it('should forward webauthnRelatedOrigins from AccountCenter to verifyAuthenticationResponse', async () => {
@@ -258,7 +287,7 @@ describe('SignInPasskeyVerification', () => {
   const rpId = 'example.com';
 
   const findUserById = jest.fn().mockResolvedValue(mockUser);
-  const updateUserById = jest.fn();
+  const updateUserWebAuthnMfaVerification = jest.fn().mockResolvedValue(mockUser);
   const findUserByWebAuthnCredential = jest.fn().mockResolvedValue({
     ...mockUser,
     mfaVerifications: [mockUserWebAuthnMfaVerification],
@@ -268,7 +297,7 @@ describe('SignInPasskeyVerification', () => {
     .mockResolvedValue({ webauthnRelatedOrigins: [] as string[] });
 
   const tenant = new MockTenant(undefined, {
-    users: { findUserById, updateUserById, findUserByWebAuthnCredential },
+    users: { findUserById, updateUserWebAuthnMfaVerification, findUserByWebAuthnCredential },
     accountCenters: { findDefaultAccountCenter },
   });
 
@@ -306,7 +335,13 @@ describe('SignInPasskeyVerification', () => {
       });
 
       expect(verification.isVerified).toBe(true);
-      expect(updateUserById).toHaveBeenCalled();
+      expect(verification.userId).toBe(mockUser.id);
+      expect(updateUserWebAuthnMfaVerification).toHaveBeenCalledWith(
+        mockUser.id,
+        mockUserWebAuthnMfaVerification.id,
+        rpId,
+        2
+      );
     });
 
     it('should throw 409 identity conflict when user id does not match verification record', async () => {

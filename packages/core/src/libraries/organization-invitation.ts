@@ -300,7 +300,7 @@ export class OrganizationInvitationLibrary {
 
     return withMessageRateGuard(
       await buildMessageRateGuard(this.queries),
-      { action: SentinelActivityAction.MessageSend, recipient: to },
+      { action: SentinelActivityAction.MessageSend, recipient: to, ip },
       send
     );
   }

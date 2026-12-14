@@ -1,5 +1,5 @@
 import { UserScope } from '@logto/core-kit';
-import { AccountCenterControlValue } from '@logto/schemas';
+import { AccountCenterControlValue, SessionGrantRevokeTarget } from '@logto/schemas';
 import { pickDefault } from '@logto/shared/esm';
 import { Provider } from 'oidc-provider';
 import Sinon from 'sinon';
@@ -118,6 +118,49 @@ describe('account session routes', () => {
       }).delete('/my-account/sessions/session-1');
 
       expect(response.status).toBe(204);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('defaults to revoking all associated grants before destroying the session', async () => {
+      const destroy = jest.fn(async () => {});
+      Sinon.stub(provider.Session, 'findByUid').resolves({
+        accountId: mockUser.id,
+        authorizations: { client: { grantId: 'grant-id' } },
+        destroy,
+      } as never);
+
+      const response = await buildAccountRequest().delete('/my-account/sessions/session-1');
+
+      expect(response.status).toBe(204);
+      expect(revokeSessionAssociatedGrants).toHaveBeenCalledWith({
+        provider,
+        authorizations: { client: { grantId: 'grant-id' } },
+        target: SessionGrantRevokeTarget.All,
+      });
+      expect(revokeSessionAssociatedGrants.mock.invocationCallOrder[0]!).toBeLessThan(
+        destroy.mock.invocationCallOrder[0]!
+      );
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('honors an explicit first-party grant revocation target', async () => {
+      const destroy = jest.fn(async () => {});
+      Sinon.stub(provider.Session, 'findByUid').resolves({
+        accountId: mockUser.id,
+        authorizations: { client: { grantId: 'grant-id' } },
+        destroy,
+      } as never);
+
+      const response = await buildAccountRequest()
+        .delete('/my-account/sessions/session-1')
+        .query({ revokeGrantsTarget: SessionGrantRevokeTarget.FirstParty });
+
+      expect(response.status).toBe(204);
+      expect(revokeSessionAssociatedGrants).toHaveBeenCalledWith({
+        provider,
+        authorizations: { client: { grantId: 'grant-id' } },
+        target: SessionGrantRevokeTarget.FirstParty,
+      });
       expect(destroy).toHaveBeenCalledTimes(1);
     });
 

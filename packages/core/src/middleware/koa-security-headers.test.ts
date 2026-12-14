@@ -459,6 +459,7 @@ describe('isLoopbackOrigin()', () => {
     'http://127.0.0.1:3001',
     'http://127.1.2.3',
     'http://127.1',
+    'http://2130706433',
     'http://0.0.0.0:3002',
     'http://[::1]:3002',
     'http://[0:0:0:0:0:0:0:1]',
@@ -480,11 +481,8 @@ describe('isLoopbackOrigin()', () => {
     expect(isLoopbackOrigin(origin)).toBe(false);
   });
 
-  it('keeps the original origins when all of them are loopback', () => {
-    expect(withoutLoopbackOrigins(['http://localhost:3002', 'http://[::1]:3002'])).toEqual([
-      'http://localhost:3002',
-      'http://[::1]:3002',
-    ]);
+  it('returns no origins when all of them are loopback', () => {
+    expect(withoutLoopbackOrigins(['http://localhost:3002', 'http://[::1]:3002'])).toEqual([]);
     expect(withoutLoopbackOrigins(['http://localhost:3002', 'https://portal.example.com'])).toEqual(
       ['https://portal.example.com']
     );
@@ -527,7 +525,7 @@ describe('koaSecurityHeaders() middleware — production loopback origins and HS
     }
   });
 
-  it('keeps loopback console origins when no public endpoint is configured', async () => {
+  it('drops loopback console origins when no public endpoint is configured', async () => {
     // eslint-disable-next-line @silverhand/fp/no-mutation
     mockEnvOverrides = productionEnv(['http://localhost:3002'], ['http://localhost:3001']);
     const run = koaSecurityHeaders([], 'default');
@@ -535,8 +533,8 @@ describe('koaSecurityHeaders() middleware — production loopback origins and HS
 
     await run(ctx, koaNoop);
 
-    expect(getCspDirective(ctx, 'connect-src')).toContain('http://localhost:3001');
-    expect(getCspDirective(ctx, 'frame-src')).toContain('http://localhost:3002');
+    expect(getCspDirective(ctx, 'connect-src')).not.toContain('http://localhost:3001');
+    expect(getCspDirective(ctx, 'frame-src')).not.toContain('http://localhost:3002');
   });
 
   it('drops every loopback form from the experience frame-ancestors', async () => {
@@ -545,6 +543,8 @@ describe('koaSecurityHeaders() middleware — production loopback origins and HS
       [
         'http://localhost:3002',
         'http://127.0.0.2:3002',
+        'http://127.1:3002',
+        'http://2130706433:3002',
         'http://[::1]:3002',
         'http://0.0.0.0:3002',
         'https://portal.example.com',

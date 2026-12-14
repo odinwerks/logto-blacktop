@@ -26,6 +26,7 @@ import { type WithLogContext } from '#src/middleware/koa-audit-log.js';
 import koaGuard from '#src/middleware/koa-guard.js';
 import { type WithI18nContext } from '#src/middleware/koa-i18next.js';
 import type { WithInteractionDetailsContext } from '#src/middleware/koa-interaction-details.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
 import assertThat from '#src/utils/assert-that.js';
@@ -133,6 +134,7 @@ export default function additionalRoutes<T extends IRouterParamContext>(
       const { uiLocales } = getLogtoCookie(ctx);
 
       const recipient = 'email' in guard.body ? guard.body.email : guard.body.phone;
+      const clientIp = getTrustedClientIp(ctx.request);
       const send = async () =>
         sendVerificationCodeToIdentifier(
           {
@@ -141,7 +143,7 @@ export default function additionalRoutes<T extends IRouterParamContext>(
             locale: ctx.locale,
             ...(uiLocales && { uiLocales }),
             messageContext,
-            ip: ctx.request.ip,
+            ip: clientIp,
           },
           interactionDetails.jti,
           createLog,
@@ -149,8 +151,12 @@ export default function additionalRoutes<T extends IRouterParamContext>(
         );
 
       await withMessageRateGuard(
-        await buildMessageRateGuard({ sentinelActivities, logtoConfigs }),
-        { action: SentinelActivityAction.VerificationCodeSend, recipient },
+        await buildMessageRateGuard({ sentinelActivities, logtoConfigs, pool: tenant.queries.pool }),
+        {
+          action: SentinelActivityAction.VerificationCodeSend,
+          recipient,
+          ip: clientIp,
+        },
         send
       );
 

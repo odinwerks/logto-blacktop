@@ -4,6 +4,7 @@ import { tryThat } from '@silverhand/essentials';
 import { object, string } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
+import { revokeUserSessionsAndGrants } from '#src/libraries/session/revoke-user.js';
 import koaGuard from '#src/middleware/koa-guard.js';
 import koaPagination from '#src/middleware/koa-pagination.js';
 import { type UserConditions } from '#src/queries/user.js';
@@ -123,6 +124,9 @@ export default function roleUserRoutes<T extends ManagementApiRouter>(
         params: { id, userId },
       } = ctx.guard;
       await deleteUsersRolesByUserIdAndRoleId(userId, id);
+      // The removed role may carry Management API scopes; do not leave sessions or refresh tokens
+      // authorized by those scopes alive.
+      await revokeUserSessionsAndGrants(queries, userId);
       ctx.status = 204;
 
       return next();

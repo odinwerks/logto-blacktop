@@ -16,7 +16,7 @@ import { assertCanDeleteSocialIdentity } from '#src/utils/user.js';
 import type { UserRouter, RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import { assertSecondFactorVerifiedIfMfaEnrolled } from './utils/identity-verification.js';
 
 export default function identitiesRoutes<T extends UserRouter>(
   ...[router, { queries, libraries }]: RouterInitArgs<T>
@@ -126,7 +126,7 @@ export default function identitiesRoutes<T extends UserRouter>(
       await assertFirstPartyClient(queries, clientId);
 
       const user = await findUserById(userId);
-      assertIdentityVerified(ctx);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       await linkSocialIdentityCore({
         user,
@@ -161,7 +161,7 @@ export default function identitiesRoutes<T extends UserRouter>(
       await assertFirstPartyClient(queries, clientId);
 
       const user = await findUserById(userId);
-      assertIdentityVerified(ctx);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       await linkSocialIdentityCore({
         user,
@@ -197,7 +197,7 @@ export default function identitiesRoutes<T extends UserRouter>(
         findUserById(userId),
         userSsoIdentities.findUserSsoIdentitiesByUserId(userId),
       ]);
-      assertIdentityVerified(ctx);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       assertCanDeleteSocialIdentity(user, target, ssoIdentities.length);
 

@@ -1,4 +1,4 @@
-import { pickDefault } from '@logto/shared/esm';
+import { createMockUtils, pickDefault } from '@logto/shared/esm';
 
 import { mockAdminUserRole, mockUser } from '#src/__mocks__/index.js';
 import { mockId, mockIdGenerators } from '#src/test-utils/nanoid.js';
@@ -7,6 +7,10 @@ import { MockTenant } from '#src/test-utils/tenant.js';
 import { createRequester } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
+const { mockEsm } = createMockUtils(jest);
+
+const revokeUserSessionsAndGrants = jest.fn();
+mockEsm('#src/libraries/session/revoke-user.js', () => ({ revokeUserSessionsAndGrants }));
 
 await mockIdGenerators();
 
@@ -36,19 +40,23 @@ const {
 
 const roleUserRoutes = await pickDefault(import('./role.user.js'));
 
-const tenantContext = new MockTenant(
-  undefined,
-  {
-    usersRoles,
-    users,
-    roles,
-  },
-  undefined,
-  { quota: createMockQuotaLibrary() }
-);
-
 describe('role user routes', () => {
+  const tenantContext = new MockTenant(
+    undefined,
+    {
+      usersRoles,
+      users,
+      roles,
+    },
+    undefined,
+    { quota: createMockQuotaLibrary() }
+  );
+
   const roleUserRequester = createRequester({ authedRoutes: roleUserRoutes, tenantContext });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
 
   it('GET /roles/:id/users', async () => {
     findRoleById.mockResolvedValueOnce(mockAdminUserRole);
@@ -70,7 +78,7 @@ describe('role user routes', () => {
     ]);
   });
 
-  it('DELETE /roles/:id/users/:userId', async () => {
+  it('DELETE /roles/:id/users/:userId revokes the removed role user credentials', async () => {
     const response = await roleUserRequester.delete(
       `/roles/${mockAdminUserRole.id}/users/${mockUser.id}`
     );
@@ -79,5 +87,20 @@ describe('role user routes', () => {
       mockUser.id,
       mockAdminUserRole.id
     );
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id);
+    expect(deleteUsersRolesByUserIdAndRoleId.mock.invocationCallOrder[0]!).toBeLessThan(
+      revokeUserSessionsAndGrants.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('does not revoke credentials when the role assignment deletion fails', async () => {
+    deleteUsersRolesByUserIdAndRoleId.mockRejectedValueOnce(new Error('delete failed'));
+
+    const response = await roleUserRequester.delete(
+      `/roles/${mockAdminUserRole.id}/users/${mockUser.id}`
+    );
+
+    expect(response.status).toBe(500);
+    expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
   });
 });

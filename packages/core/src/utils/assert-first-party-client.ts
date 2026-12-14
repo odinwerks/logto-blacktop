@@ -24,10 +24,15 @@ export const isFirstPartyClient = async (queries: Queries, clientId?: string) =>
  *
  * `isThirdPartyApplication` fails closed, so a client that cannot be resolved — including a CIMD
  * client identifier URL, which never names a registered application — is rejected here as well.
+ * Sensitive routes can set `requireClientId` to reject the legacy absent-ID bypass instead.
  */
-export const assertFirstPartyClient = async (queries: Queries, clientId?: string) => {
+export const assertFirstPartyClient = async (
+  queries: Queries,
+  clientId?: string,
+  { requireClientId = false }: { requireClientId?: boolean } = {}
+) => {
   assertThat(
-    await isFirstPartyClient(queries, clientId),
+    clientId === undefined ? !requireClientId : !(await isThirdPartyApplication(queries, clientId)),
     new RequestError({ code: 'auth.third_party_application_forbidden', status: 403 })
   );
 };

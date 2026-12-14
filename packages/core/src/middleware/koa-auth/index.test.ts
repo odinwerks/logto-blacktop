@@ -144,6 +144,30 @@ describe('koaAuth middleware', () => {
     expect(ctx.auth).toEqual({ type: 'user', id: 'fooUser', scopes: defaultScopes });
   });
 
+  it('preserves the verified client ID on a user token', async () => {
+    jwtVerify.mockImplementationOnce(() => ({
+      payload: {
+        sub: 'fooUser',
+        client_id: 'client-id',
+        scope: 'all',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+    }));
+    ctx.request = {
+      ...ctx.request,
+      headers: { authorization: 'Bearer access_token' },
+    };
+
+    await koaAuth(mockEnvSet, audience)(ctx, next);
+
+    expect(ctx.auth).toEqual({
+      type: 'user',
+      id: 'fooUser',
+      clientId: 'client-id',
+      scopes: new Set(['all']),
+    });
+  });
+
   it('authenticates a narrow-scope token without granting legacy route access', async () => {
     jwtVerify.mockImplementationOnce(() => ({
       payload: {
@@ -163,6 +187,7 @@ describe('koaAuth middleware', () => {
     expect(ctx.auth).toEqual({
       type: 'app',
       id: 'verifier',
+      clientId: 'verifier',
       scopes: new Set(['users:read-status']),
     });
   });
@@ -217,7 +242,7 @@ describe('koaAuth middleware', () => {
     };
 
     await koaAuth(mockEnvSet, audience)(ctx, next);
-    expect(ctx.auth).toEqual({ type: 'app', id: 'bar', scopes: new Set(['all']) });
+    expect(ctx.auth).toEqual({ type: 'app', id: 'bar', clientId: 'bar', scopes: new Set(['all']) });
   });
 
   it('expect to throw if jwt scope is missing', async () => {

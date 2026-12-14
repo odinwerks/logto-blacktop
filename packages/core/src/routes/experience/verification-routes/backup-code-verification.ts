@@ -115,6 +115,7 @@ export default function backupCodeVerificationRoutes<T extends ExperienceInterac
         backupCodeVerificationRecord.verify(code)
       );
 
+      backupCodeVerificationRecord.redactCodeForStorage();
       ctx.experienceInteraction.setVerificationRecord(backupCodeVerificationRecord);
       ctx.experienceInteraction.consumeForMfa(
         VerificationType.BackupCode,

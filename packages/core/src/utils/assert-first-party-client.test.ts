@@ -59,4 +59,21 @@ describe('assertFirstPartyClient', () => {
     await expect(assertFirstPartyClient(queries)).resolves.toBeUndefined();
     expect(findApplicationById).not.toHaveBeenCalled();
   });
+
+  it('should reject an absent client ID when the route requires one', async () => {
+    await expect(
+      assertFirstPartyClient(queries, undefined, { requireClientId: true })
+    ).rejects.toMatchObject(
+      new RequestError({ code: 'auth.third_party_application_forbidden', status: 403 })
+    );
+    expect(findApplicationById).not.toHaveBeenCalled();
+  });
+
+  it('should accept a first-party client when the route requires a client ID', async () => {
+    findApplicationById.mockResolvedValue({ id: 'app_id', isThirdParty: false });
+
+    await expect(
+      assertFirstPartyClient(queries, 'app_id', { requireClientId: true })
+    ).resolves.toBeUndefined();
+  });
 });

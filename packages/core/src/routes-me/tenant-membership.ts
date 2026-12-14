@@ -114,8 +114,9 @@ export const withTenantMembership = async <T>(
  * Without the latter the member is read-only (or gone), so the user role must go with it, together
  * with every session, grant and token that still carries the old scopes in a refresh response.
  *
- * Only the admin tenant's tenant organization is affected; every other organization, and every
- * other tenant, leaves Console access alone.
+ * Only the admin tenant's tenant organization changes Console access. Every other organization
+ * authority reduction still revokes the user's sessions, grants and tokens so removed organization
+ * scopes cannot survive in a refresh response.
  */
 export const syncTenantConsoleAccess = async (
   tenant: Pick<TenantContext, 'id' | 'queries'>,
@@ -124,6 +125,7 @@ export const syncTenantConsoleAccess = async (
   run = withTenantMembership
 ) => {
   if (tenant.id !== adminTenantId || organizationId !== tenantOrganizationId) {
+    await revokeUserSessionsAndGrants(tenant.queries, userId);
     return;
   }
 

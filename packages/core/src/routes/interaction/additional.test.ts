@@ -7,6 +7,7 @@ import {
   MfaFactor,
 } from '@logto/schemas';
 import { createMockUtils } from '@logto/shared/esm';
+import { createMockQueryResult } from '@silverhand/slonik';
 
 import { mockSignInExperience } from '#src/__mocks__/sign-in-experience.js';
 import { mockUser } from '#src/__mocks__/user.js';
@@ -144,12 +145,27 @@ const tenantContext = new MockTenant(
   }
 );
 
+const transactionOneFirst = jest.fn(async () => '0');
+const transactionQuery = jest.fn(async () => createMockQueryResult([]));
+const transaction = jest
+  .spyOn(tenantContext.queries.pool, 'transaction')
+  .mockImplementation(async (callback) =>
+    callback({
+      oneFirst: transactionOneFirst,
+      query: transactionQuery,
+    } as never)
+  );
+
 const { default: interactionRoutes } = await import('./index.js');
 
 describe('interaction routes', () => {
   const sessionRequest = createRequester({
     anonymousRoutes: interactionRoutes,
     tenantContext,
+  });
+
+  beforeEach(() => {
+    transactionOneFirst.mockReset().mockResolvedValue('0');
   });
 
   afterEach(() => {
@@ -180,11 +196,14 @@ describe('interaction routes', () => {
         tenantContext.libraries.passcodes
       );
       expect(response.status).toEqual(204);
+      expect(transaction).toHaveBeenCalledTimes(1);
     });
 
     it('should reject with 429 and not send when the recipient is over the rate-limit cap', async () => {
-      // Simulate the per-recipient cap being reached for the default policy.
-      countActivities.mockResolvedValueOnce(defaultMessageRateLimitPolicy.maxSendsPerRecipient);
+      // Simulate the per-recipient cap being reached inside the atomic transaction.
+      transactionOneFirst.mockResolvedValueOnce(
+        String(defaultMessageRateLimitPolicy.maxSendsPerRecipient)
+      );
 
       const response = await sessionRequest.post(path).send({ email: 'spammed@logto.io' });
 

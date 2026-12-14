@@ -537,6 +537,37 @@ describe('withSentinel per-IP budget', () => {
     expect(successQueries.sentinelActivities.insertActivity).not.toHaveBeenCalled();
   });
 
+  it('keys the IP budget on the rightmost trusted hop instead of the leftmost XFF value', async () => {
+    const queries = buildBudgetQueries(0);
+    const ctx = Object.assign(buildIpContext('198.51.100.1'), {
+      request: {
+        ip: '198.51.100.1',
+        ips: ['198.51.100.1', '203.0.113.7'],
+        socket: { remoteAddress: '10.0.0.2' },
+      },
+    });
+
+    await expect(
+      withSentinel(
+        {
+          ctx,
+          sentinel: new CapturingSentinel(),
+          queries,
+          action: SentinelActivityAction.Password,
+          identifier,
+          payload: {},
+        },
+        Promise.reject(new Error('wrong password'))
+      )
+    ).rejects.toThrow('wrong password');
+
+    expect(queries.sentinelActivities.insertActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetHash: await sha256('rate-limit:verification-failures:ip:203.0.113.7'),
+      })
+    );
+  });
+
   it('does not consult the IP budget when the context has no ip (non-HTTP callers)', async () => {
     const queries = buildBudgetQueries(999);
 

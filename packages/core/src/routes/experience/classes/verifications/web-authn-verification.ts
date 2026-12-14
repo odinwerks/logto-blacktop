@@ -12,7 +12,6 @@ import {
   type SanitizedSignInPasskeyVerificationRecordData,
 } from '@logto/schemas';
 import { generateStandardId } from '@logto/shared';
-import { conditional } from '@silverhand/essentials';
 import { type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/server';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 
@@ -241,22 +240,14 @@ export class WebAuthnVerification
 
     assertThat(result, 'session.mfa.webauthn_verification_failed');
 
+    await this.queries.users.updateUserWebAuthnMfaVerification(
+      user.id,
+      result.id,
+      expectedRpId,
+      newCounter
+    );
+
     this.verified = true;
-
-    await this.queries.users.updateUserById(user.id, {
-      mfaVerifications: mfaVerifications.map((mfa) => {
-        if (mfa.type !== MfaFactor.WebAuthn || mfa.id !== result.id) {
-          return mfa;
-        }
-
-        return {
-          ...mfa,
-          rpId: mfa.rpId ?? expectedRpId,
-          lastUsedAt: new Date().toISOString(),
-          ...conditional(newCounter !== undefined && { counter: newCounter }),
-        };
-      }),
-    });
   }
 
   /**
@@ -327,7 +318,8 @@ export class SignInPasskeyVerification
     assertThat(this.authenticationChallenge, 'session.passkey_sign_in.pending_info_not_found');
     assertThat(this.authenticationRpId === hostname, 'session.passkey_sign_in.conflict_rp_id');
 
-    const { findUserByWebAuthnCredential, updateUserById } = this.queries.users;
+    const { findUserByWebAuthnCredential, updateUserWebAuthnMfaVerification } =
+      this.queries.users;
 
     // Find user by credential ID and rpId
     const user = await findUserByWebAuthnCredential(payload.id, this.authenticationRpId);
@@ -355,23 +347,10 @@ export class SignInPasskeyVerification
 
     assertThat(result, 'session.mfa.webauthn_verification_failed');
 
+    await updateUserWebAuthnMfaVerification(userId, result.id, hostname, newCounter);
+
     this.verified = true;
     this.userId = userId;
-
-    await updateUserById(userId, {
-      mfaVerifications: mfaVerifications.map((mfa) => {
-        if (mfa.type !== MfaFactor.WebAuthn || mfa.id !== result.id) {
-          return mfa;
-        }
-
-        return {
-          ...mfa,
-          rpId: mfa.rpId ?? hostname,
-          lastUsedAt: new Date().toISOString(),
-          ...conditional(newCounter !== undefined && { counter: newCounter }),
-        };
-      }),
-    });
   }
 
   async identifyUser(): Promise<User> {

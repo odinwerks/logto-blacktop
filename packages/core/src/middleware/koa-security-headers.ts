@@ -42,8 +42,9 @@ const getOssServerOrigins = (): string[] => {
 /**
  * Whether the origin points at the client's own machine: `localhost` (and `*.localhost`), any
  * `127.0.0.0/8` address, `0.0.0.0`, and the IPv6 loopback / unspecified / IPv4-mapped loopback
- * addresses. `URL` normalizes IPv6 hosts to their bracketed, compressed form (`[::1]`).
- * Unparsable values are not treated as loopback.
+ * addresses. `URL` normalizes IPv6 hosts to their bracketed, compressed form (`[::1]`) and
+ * normalizes IPv4 shorthand / integer hosts to dotted-quad form. Unparsable values are not treated
+ * as loopback.
  */
 export const isLoopbackOrigin = (origin: string): boolean => {
   if (!URL.canParse(origin)) {
@@ -64,10 +65,10 @@ export const isLoopbackOrigin = (origin: string): boolean => {
   );
 };
 
-/** Drops loopback origins, unless that would leave nothing (localhost-only deployments). */
+/** Drops loopback origins, returning an empty list when no public origin remains. */
 export const withoutLoopbackOrigins = (origins: string[]): string[] => {
   const filtered = origins.filter((origin) => !isLoopbackOrigin(origin));
-  return filtered.length > 0 ? filtered : origins;
+  return filtered;
 };
 
 type SecurityHeaderSettings = {
@@ -102,8 +103,7 @@ const createSecurityHeaderSettings = (tenantId: string): SecurityHeaderSettings 
     : adminOrigins;
   const coreOrigins = urlSet.origins;
   // In production the Admin Console must not trust whatever is listening on the visitor's own
-  // loopback interface. Fall back to the full set when only loopback origins are configured, so
-  // a localhost-only production deployment keeps a working console.
+  // loopback interface, even when every configured origin is loopback.
   const consoleAdminOrigins = isProduction ? withoutLoopbackOrigins(adminOrigins) : adminOrigins;
   const consoleCoreOrigins = isProduction ? withoutLoopbackOrigins(coreOrigins) : coreOrigins;
   const developmentOrigins = isProduction

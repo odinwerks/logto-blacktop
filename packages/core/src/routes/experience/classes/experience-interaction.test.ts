@@ -690,10 +690,46 @@ describe('ExperienceInteraction class', () => {
 
       await experienceInteraction.submit();
 
-      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(
-        expect.anything(),
-        mockUser.id
-      );
+      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id);
+    });
+
+    it('revokes existing sessions when a sign-in submits a staged password', async () => {
+      jest.clearAllMocks();
+      const { experienceInteraction } = createSignInInteraction({
+        // Staging a password is only valid for an account that has none (e.g. social-only).
+        user: { ...mockUser, passwordEncrypted: null, passwordEncryptionMethod: null },
+        interactionResult: {
+          profile: {
+            passwordEncrypted: 'encrypted',
+            passwordEncryptionMethod: UsersPasswordEncryptionMethod.Argon2i,
+          },
+        },
+      });
+
+      await experienceInteraction.submit();
+
+      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id, {
+        keepSessionUid: undefined,
+      });
+    });
+
+    it('does not revoke credentials while registration establishes the new account password', async () => {
+      jest.clearAllMocks();
+      const { experienceInteraction } = createSignInInteraction({
+        // Staging a password is only valid for an account that has none (e.g. social-only).
+        user: { ...mockUser, passwordEncrypted: null, passwordEncryptionMethod: null },
+        interactionEvent: InteractionEvent.Register,
+        interactionResult: {
+          profile: {
+            passwordEncrypted: 'encrypted',
+            passwordEncryptionMethod: UsersPasswordEncryptionMethod.Argon2i,
+          },
+        },
+      });
+
+      await experienceInteraction.submit();
+
+      expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
     });
 
     it('keeps the proofs out of the sanitized interaction data', async () => {
@@ -1083,7 +1119,12 @@ describe('ExperienceInteraction class', () => {
       prompt: { name: 'login', reasons: ['acr_unmet'], details },
       ...conditional(
         !withoutSession && {
-          session: { accountId: user.id, acr: LogtoAcr.FirstFactor, amr: ['pwd'] },
+          session: {
+            uid: 'step-up-session',
+            accountId: user.id,
+            acr: LogtoAcr.FirstFactor,
+            amr: ['pwd'],
+          },
         }
       ),
     } as unknown as Interaction;
@@ -1779,6 +1820,31 @@ describe('ExperienceInteraction class', () => {
         },
       ]);
       expect(stepUpCtx.assignReleaseOnSuccessInteractionHookResult).not.toHaveBeenCalled();
+    });
+
+    it('revokes old credentials when a step-up establishes a password, keeping its session', async () => {
+      jest.clearAllMocks();
+      const { experienceInteraction, stepUpTenant } = await createIdentifiedStepUp({
+        user: userWithoutMethods,
+      });
+      const establishedPassword = {
+        passwordEncrypted: 'new-encrypted-password',
+        passwordEncryptionMethod: UsersPasswordEncryptionMethod.Argon2i,
+      };
+      experienceInteraction.profile.unsafeSet(establishedPassword);
+      jest.mocked(stepUpTenant.queries.users.updateUserById).mockResolvedValueOnce({
+        ...userWithoutMethods,
+        ...establishedPassword,
+        updatedAt: userWithoutMethods.updatedAt + 1000,
+      });
+
+      await experienceInteraction.submitStepUp();
+
+      expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(
+        expect.anything(),
+        userWithoutMethods.id,
+        { keepSessionUid: 'step-up-session' }
+      );
     });
 
     it('does not queue a data hook when persisting an established method fails', async () => {

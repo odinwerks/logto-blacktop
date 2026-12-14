@@ -1,3 +1,4 @@
+import { type VerificationStatus } from '@logto/schemas';
 import { generateStandardId } from '@logto/shared';
 import { type Nullable } from '@silverhand/essentials';
 
@@ -15,8 +16,10 @@ export const createVerificationStatusLibrary = (queries: Queries) => {
   } = queries.verificationStatuses;
 
   const createVerificationStatus = async (userId: string, identifier: Nullable<string>) => {
-    // Remove existing verification statuses for current user.
-    await deleteVerificationStatusesByUserId(userId);
+    // Keep independent proofs long enough to combine them for sensitive changes (for example,
+    // recent account authentication plus verification of a new primary email), but remove rows
+    // that can no longer satisfy the ten-minute freshness check.
+    await deleteVerificationStatusesByUserId(userId, Date.now() - verificationTimeout);
 
     return insertVerificationStatus({
       id: generateStandardId(),
@@ -25,26 +28,46 @@ export const createVerificationStatusLibrary = (queries: Queries) => {
     });
   };
 
+  const findRecentVerificationStatus = async (
+    userId: string,
+    identifier: Nullable<string>
+  ): Promise<VerificationStatus | undefined> => {
+    const verificationStatus = await findVerificationStatusByUserId(userId, identifier);
+
+    if (!verificationStatus || Date.now() - verificationStatus.createdAt >= verificationTimeout) {
+      return;
+    }
+
+    return verificationStatus;
+  };
+
   const checkVerificationStatus = async (
     userId: string,
     identifier: Nullable<string>
   ): Promise<void> => {
-    const verificationStatus = await findVerificationStatusByUserId(userId);
+    const verificationStatus = await findVerificationStatusByUserId(userId, identifier);
 
     assertThat(verificationStatus, 'session.verification_session_not_found');
-
-    // The user verification status is considered valid if the user is verified within 10 minutes.
-    const isValid = Date.now() - verificationStatus.createdAt < verificationTimeout;
-    assertThat(isValid, new RequestError({ code: 'session.verification_failed', status: 422 }));
-
     assertThat(
-      !identifier || verificationStatus.verifiedIdentifier === identifier,
+      Date.now() - verificationStatus.createdAt < verificationTimeout,
       new RequestError({ code: 'session.verification_failed', status: 422 })
     );
+  };
+
+  const hasRecentVerificationStatus = async (
+    userId: string,
+    identifiers: Array<Nullable<string>>
+  ): Promise<boolean> => {
+    const statuses = await Promise.all(
+      identifiers.map(async (identifier) => findRecentVerificationStatus(userId, identifier))
+    );
+
+    return statuses.some(Boolean);
   };
 
   return {
     createVerificationStatus,
     checkVerificationStatus,
+    hasRecentVerificationStatus,
   };
 };

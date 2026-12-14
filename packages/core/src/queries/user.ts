@@ -461,6 +461,59 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
     });
   };
 
+  /**
+   * Atomically refresh WebAuthn assertion metadata and advance its signature counter.
+   *
+   * A positive counter is written only while the stored counter is lower. Counterless
+   * authenticators report zero, so they refresh the metadata without moving the counter backward.
+   */
+  const updateUserWebAuthnMfaVerification = async (
+    id: string,
+    mfaVerificationId: string,
+    rpId: string,
+    newCounter?: number,
+    lastUsedAt = new Date().toISOString()
+  ) => {
+    const counter = newCounter !== undefined && newCounter > 0 ? newCounter : undefined;
+
+    return pool.maybeOne<User>(sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = ${mfaVerificationId} and item->>'type' = ${MfaFactor.WebAuthn}
+              then item || jsonb_build_object(
+                'rpId', coalesce(item->>'rpId', ${rpId}),
+                'lastUsedAt', ${lastUsedAt}::text,
+                'counter', coalesce(${counter ?? null}::bigint, (item->>'counter')::bigint)
+              )
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = ${id}
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = ${mfaVerificationId}
+            and item->>'type' = ${MfaFactor.WebAuthn}
+            ${conditionalSql(
+              counter,
+              (value) => sql`
+                  and case
+                    when jsonb_typeof(item->'counter') = 'number'
+                      then (item->>'counter')::bigint < ${value}::bigint
+                    else false
+                  end
+                `
+            )}
+        )
+      returning *
+    `);
+  };
+
   const updateUserTotpMfaVerificationLastUsed = async (
     id: string,
     mfaVerificationId: string,
@@ -648,6 +701,7 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
     findUsers,
     findUsersByIds,
     updateUserById,
+    updateUserWebAuthnMfaVerification,
     updateUserTotpMfaVerificationLastUsed,
     consumeUserBackupCode,
     insertUser,

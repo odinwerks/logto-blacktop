@@ -13,6 +13,7 @@ import RequestError from '#src/errors/RequestError/index.js';
 import { getAllUserEnabledMfaVerifications } from '#src/libraries/mfa.js';
 import { type PasscodeLibrary } from '#src/libraries/passcode.js';
 import { type LogContext } from '#src/middleware/koa-audit-log.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
 import type Libraries from '#src/tenants/Libraries.js';
 import type Queries from '#src/tenants/Queries.js';
@@ -177,6 +178,7 @@ export const sendCode = async ({
     ? await resolveMessageLocale({ queries, locale: requestedLocale })
     : undefined;
 
+  const clientIp = getTrustedClientIp(ctx.request);
   const payload = skipDelivery
     ? undefined
     : {
@@ -184,7 +186,7 @@ export const sendCode = async ({
         ...(overrideLocale && { locale: overrideLocale }),
         ...(await buildVerificationCodeTemplateContext(libraries.passcodes, ctx, identifier)),
         /** The client IP address for rate limiting and fraud detection. */
-        ...(ctx.request.ip && { ip: ctx.request.ip }),
+        ...(clientIp && { ip: clientIp }),
       };
 
   // Send verification code. When delivery is skipped (see `shouldSkipDelivery`) the passcode record is
@@ -203,8 +205,8 @@ export const sendCode = async ({
     await buildMessageRateGuard(queries),
     {
       ...messageRateLimit,
-      // `ctx.ip` is Koa's alias for `ctx.request.ip`; enables the per-IP cap on this anonymous path.
-      ip: ctx.ip,
+      // Use the nearest trusted proxy hop, never the attacker-controlled leftmost XFF value.
+      ip: clientIp,
       onRateLimited: () => {
         ctx.appendExceptionHookContext('Message.RateLimited', messageRateLimit);
       },

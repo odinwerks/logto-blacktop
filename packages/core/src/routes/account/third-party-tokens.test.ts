@@ -1,8 +1,9 @@
 import { UserScope } from '@logto/core-kit';
 import { pickDefault } from '@logto/shared/esm';
 
-import { mockUser } from '#src/__mocks__/index.js';
+import { mockUser, mockUserTotpMfaVerification } from '#src/__mocks__/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
+import { markSecondFactorVerified } from '#src/middleware/koa-auth/authentication-context.js';
 import koaErrorHandler from '#src/middleware/koa-error-handler.js';
 import koaI18next from '#src/middleware/koa-i18next.js';
 import type Libraries from '#src/tenants/Libraries.js';
@@ -17,6 +18,11 @@ jest.unstable_mockModule('#src/utils/assert-first-party-client.js', () => ({
   assertFirstPartyClient,
 }));
 
+const buildVerificationRecordByIdAndType = jest.fn();
+jest.unstable_mockModule('#src/libraries/verification.js', () => ({
+  buildVerificationRecordByIdAndType,
+}));
+
 const rejectAsThirdParty = () => {
   assertFirstPartyClient.mockRejectedValueOnce(
     new RequestError({ code: 'auth.third_party_application_forbidden', status: 403 })
@@ -26,12 +32,15 @@ const rejectAsThirdParty = () => {
 const findSocialTokenSetSecretByUserIdAndTarget = jest.fn(async () => null);
 const findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId = jest.fn(async () => null);
 
+const findUserById = jest.fn(async () => mockUser);
+
 const mockedQueries = {
   secrets: {
     findSocialTokenSetSecretByUserIdAndTarget,
     findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId,
   },
   users: {
+    findUserById,
     findUserByIdentity: jest.fn(),
   },
 } satisfies Partial2<Queries>;
@@ -50,14 +59,25 @@ describe('account third-party token route authorization', () => {
   const buildRequester = (
     scopes: Set<string>,
     clientId?: string,
-    identityVerified = true
+    identityVerified = true,
+    secondFactorVerified = false
   ) =>
     createRequester({
       middlewares: [koaI18next(), koaErrorHandler()],
       authedRoutes: [
         (router) => {
           router.use(async (ctx, next) => {
-            ctx.auth = { ...ctx.auth, id: mockUser.id, identityVerified, scopes, clientId };
+            ctx.auth = {
+              ...ctx.auth,
+              id: mockUser.id,
+              identityVerified,
+              isFirstPartyClient: true,
+              scopes,
+              clientId,
+            };
+            if (secondFactorVerified) {
+              markSecondFactorVerified(ctx.auth);
+            }
             return next();
           });
         },
@@ -121,12 +141,79 @@ describe('account third-party token route authorization', () => {
     });
   });
 
+  describe('for an MFA-enrolled user', () => {
+    const paths = [
+      '/my-account/identities/google/access-token',
+      '/my-account/sso-identities/sso-conn/access-token',
+    ];
+
+    beforeEach(() => {
+      findUserById.mockResolvedValue({
+        ...mockUser,
+        mfaVerifications: [mockUserTotpMfaVerification],
+      });
+    });
+
+    it.each(paths)('rejects GET %s with only 1FA before reading the secret', async (path) => {
+      const request = buildRequester(new Set(['openid', UserScope.Identities]));
+      const response = await request.get(path);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toHaveProperty('code', 'verification_record.permission_denied');
+      expect(response.headers['www-authenticate']).toContain('acr_values="urn:logto:acr:mfa"');
+      expect(findSocialTokenSetSecretByUserIdAndTarget).not.toHaveBeenCalled();
+      expect(findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId).not.toHaveBeenCalled();
+    });
+
+    it.each(paths)('allows GET %s with 2FA', async (path) => {
+      const request = buildRequester(
+        new Set(['openid', UserScope.Identities]),
+        undefined,
+        true,
+        true
+      );
+      const response = await request.get(path);
+
+      // No stored secret in this test, so the handler proceeds past the MFA gate to a 404.
+      expect(response.status).toBe(404);
+    });
+
+    it('rejects PUT social access-token with only 1FA before record lookup or token upsert', async () => {
+      const request = buildRequester(new Set(['openid', UserScope.Identities]));
+      const response = await request
+        .put('/my-account/identities/google/access-token')
+        .send({ verificationRecordId: 'mock-verification-record-id' });
+
+      expect(response.status).toBe(401);
+      expect(response.body).toHaveProperty('code', 'verification_record.permission_denied');
+      expect(buildVerificationRecordByIdAndType).not.toHaveBeenCalled();
+      expect(mockedQueries.users.findUserByIdentity).not.toHaveBeenCalled();
+      expect(mockedLibraries.socials.upsertSocialTokenSetSecret).not.toHaveBeenCalled();
+    });
+
+    it('allows PUT social access-token past the MFA gate with 2FA', async () => {
+      buildVerificationRecordByIdAndType.mockRejectedValueOnce(
+        new RequestError({ code: 'verification_record.not_found', status: 422 })
+      );
+      const request = buildRequester(
+        new Set(['openid', UserScope.Identities]),
+        undefined,
+        true,
+        true
+      );
+      const response = await request
+        .put('/my-account/identities/google/access-token')
+        .send({ verificationRecordId: 'mock-verification-record-id' });
+
+      expect(response.status).toBe(422);
+      expect(buildVerificationRecordByIdAndType).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'mock-verification-record-id' })
+      );
+    });
+  });
+
   describe('without recent identity verification', () => {
-    const request = buildRequester(
-      new Set(['openid', UserScope.Identities]),
-      undefined,
-      false
-    );
+    const request = buildRequester(new Set(['openid', UserScope.Identities]), undefined, false);
 
     it('rejects GET social access-token without reading the stored secret', async () => {
       const response = await request.get('/my-account/identities/google/access-token');

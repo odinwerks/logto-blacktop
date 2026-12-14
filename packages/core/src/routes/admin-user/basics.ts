@@ -494,7 +494,8 @@ export default function adminUserBasicsRoutes<T extends ManagementApiRouter>(
       });
 
       if (isSuspended) {
-        await signOutUser(user.id);
+        // Suspension must revoke the same grants, codes and trusted devices as a credential reset.
+        await revokeUserSessionsAndGrants(queries, userId);
       }
 
       ctx.body = transpileAdminUserProfileResponse(user);

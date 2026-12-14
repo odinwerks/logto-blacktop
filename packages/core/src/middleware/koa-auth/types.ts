@@ -10,7 +10,7 @@ type Auth = {
    * Account API policy. Read it through `assertIdentityVerified` on sensitive routes.
    */
   identityVerified?: boolean;
-  /** Client ID of the OIDC access token */
+  /** Verified JWT `client_id` when present; absent for the development auth bypass. */
   clientId?: string;
   /**
    * OIDC session uid that backs the current access token, when the token was minted from an

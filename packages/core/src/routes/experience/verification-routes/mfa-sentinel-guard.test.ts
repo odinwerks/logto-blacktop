@@ -3,6 +3,7 @@ import { createMockUtils } from '@logto/shared/esm';
 import { z } from 'zod';
 
 import { mockUser } from '#src/__mocks__/user.js';
+import { sensitiveDataMask } from '#src/utils/sensitive-data.js';
 
 const { jest } = import.meta;
 const { mockEsm } = createMockUtils(jest);
@@ -56,7 +57,9 @@ mockEsm('../classes/verifications/totp-verification.js', () => ({
 
 const backupCodeVerificationRecord = {
   id: 'backup-code-verification-id',
+  code: undefined as string | undefined,
   verify: jest.fn().mockImplementation(resolveVoid),
+  redactCodeForStorage: jest.fn(),
 };
 
 const backupCodeVerificationRecordDataGuard = z.object({
@@ -116,7 +119,16 @@ describe('MFA verification routes sentinel guard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     totpVerificationRecord.verifyUserExistingTotp.mockImplementation(resolveVoid);
-    backupCodeVerificationRecord.verify.mockImplementation(resolveVoid);
+    // The fake record is mutated in place to mirror how the real record redacts its own code.
+    /* eslint-disable @silverhand/fp/no-mutating-assign */
+    Object.assign(backupCodeVerificationRecord, { code: undefined });
+    backupCodeVerificationRecord.verify.mockImplementation(async () => {
+      Object.assign(backupCodeVerificationRecord, { code: 'backup-code' });
+    });
+    backupCodeVerificationRecord.redactCodeForStorage.mockImplementation(() => {
+      Object.assign(backupCodeVerificationRecord, { code: sensitiveDataMask });
+    });
+    /* eslint-enable @silverhand/fp/no-mutating-assign */
     webAuthnVerificationRecord.verifyWebAuthnAuthentication.mockImplementation(resolveVoid);
   });
 
@@ -202,9 +214,15 @@ describe('MFA verification routes sentinel guard', () => {
     await handler(ctx, jest.fn().mockImplementation(resolveVoid));
 
     // The submitted backup code must never reach the audit log payload.
-    expect(JSON.stringify(ctx.verificationAuditLog.append.mock.calls)).not.toContain(
-      'backup-code'
-    );
+    expect(JSON.stringify(ctx.verificationAuditLog.append.mock.calls)).not.toContain('backup-code');
+
+    expect(backupCodeVerificationRecord.redactCodeForStorage).toHaveBeenCalledTimes(1);
+    expect(
+      backupCodeVerificationRecord.redactCodeForStorage.mock.invocationCallOrder[0]
+    ).toBeLessThan(ctx.experienceInteraction.save.mock.invocationCallOrder[0]!);
+    expect(backupCodeVerificationRecord.code).toBe(sensitiveDataMask);
+    // The record id fixture itself contains "backup-code", so check for the submitted value.
+    expect(JSON.stringify(backupCodeVerificationRecord)).not.toContain('"backup-code"');
 
     expect(withSentinel).toHaveBeenCalledWith(
       expect.objectContaining({

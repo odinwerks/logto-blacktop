@@ -19,6 +19,10 @@ import {
   assertSecondFactorVerifiedIfMfaEnrolled,
 } from './utils/identity-verification.js';
 
+const revokeGrantsTargetGuard = z
+  .nativeEnum(SessionGrantRevokeTarget)
+  .default(SessionGrantRevokeTarget.All);
+
 export default function accountSessionRoutes<T extends UserRouter>(
   ...[router, { provider, libraries, queries }]: RouterInitArgs<T>
 ) {
@@ -68,7 +72,7 @@ export default function accountSessionRoutes<T extends UserRouter>(
     `${accountApiPrefix}/sessions/:sessionId`,
     koaGuard({
       query: z.object({
-        revokeGrantsTarget: z.nativeEnum(SessionGrantRevokeTarget).optional(),
+        revokeGrantsTarget: revokeGrantsTargetGuard,
       }),
       params: z.object({
         sessionId: z.string().min(1),

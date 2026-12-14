@@ -1,5 +1,5 @@
 import { adminTenantId, defaultManagementApi, PredefinedScope } from '@logto/schemas';
-import type { Optional } from '@silverhand/essentials';
+import { conditional, type Optional } from '@silverhand/essentials';
 import type { JWK } from 'jose';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import type { MiddlewareType, Request } from 'koa';
@@ -119,6 +119,7 @@ export function koaManagementApiAuth<StateT, ContextT extends IRouterParamContex
     ctx.auth = {
       type: sub === clientId ? 'app' : 'user',
       id: sub,
+      ...conditional(typeof clientId === 'string' && { clientId }),
       scopes: new Set(scopes),
     };
 

@@ -11,6 +11,10 @@ import koaGuard from '#src/middleware/koa-guard.js';
 
 import { type ManagementApiRouter, type RouterInitArgs } from '../types.js';
 
+const revokeGrantsTargetGuard = nativeEnum(SessionGrantRevokeTarget).default(
+  SessionGrantRevokeTarget.All
+);
+
 export default function adminUserSessionRoutes<T extends ManagementApiRouter>(
   ...[router, tenant]: RouterInitArgs<T>
 ) {
@@ -68,7 +72,7 @@ export default function adminUserSessionRoutes<T extends ManagementApiRouter>(
     '/users/:userId/sessions/:sessionId',
     koaGuard({
       query: object({
-        revokeGrantsTarget: nativeEnum(SessionGrantRevokeTarget).optional(),
+        revokeGrantsTarget: revokeGrantsTargetGuard,
       }),
       params: object({
         userId: string(),

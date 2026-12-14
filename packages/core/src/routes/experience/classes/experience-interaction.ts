@@ -1259,6 +1259,18 @@ export default class ExperienceInteraction {
       lastSignInAt: Date.now(),
     });
 
+    // A staged password on an existing account is a credential change too. Registration has
+    // just created its account and has no old sessions to revoke.
+    if (
+      this.#interactionEvent !== InteractionEvent.Register &&
+      passwordEncrypted &&
+      passwordEncryptionMethod
+    ) {
+      await revokeUserSessionsAndGrants(this.tenant.queries, user.id, {
+        keepSessionUid: this.ctx.interactionDetails.session?.uid,
+      });
+    }
+
     // Sync SSO identity
     if (syncedEnterpriseSsoIdentity) {
       const { identityId, issuer, detail } = syncedEnterpriseSsoIdentity;
@@ -1616,6 +1628,13 @@ export default class ExperienceInteraction {
     }
 
     const updatedUser = await this.tenant.queries.users.updateUserById(user.id, established);
+
+    if (passwordEncrypted && passwordEncryptionMethod) {
+      await revokeUserSessionsAndGrants(this.tenant.queries, user.id, {
+        keepSessionUid: this.ctx.interactionDetails.session?.uid,
+      });
+    }
+
     this.ctx.appendDataHookContext('User.Data.Updated', { user: updatedUser });
   }
 

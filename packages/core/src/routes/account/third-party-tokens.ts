@@ -23,7 +23,7 @@ import { decryptTokens } from '#src/utils/secret-encryption.js';
 import { type UserRouter, type RouterInitArgs } from '../types.js';
 
 import { accountApiPrefix } from './constants.js';
-import { assertIdentityVerified } from './utils/identity-verification.js';
+import { assertSecondFactorVerifiedIfMfaEnrolled } from './utils/identity-verification.js';
 
 const isSocialTokenSetSecret = (
   tokenSetSecret: SocialTokenSetSecret | EnterpriseSsoTokenSetSecret
@@ -95,7 +95,7 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
 ) {
   const {
     secrets: secretsQueries,
-    users: { findUserByIdentity },
+    users: { findUserById, findUserByIdentity },
   } = queries;
 
   const {
@@ -122,9 +122,10 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       // Stored provider tokens are identity data; require the same `identities` scope as the
       // other social/SSO identity endpoints.
       assertThat(scopes.has(UserScope.Identities), 'auth.forbidden', 403);
-      // Returning the decrypted provider token is a credential read: require the same recent
-      // step-up as the other sensitive Account API reads.
-      assertIdentityVerified(ctx);
+      // Returning the decrypted provider token is a credential read: require a second factor
+      // when the user has MFA enrolled, matching other sensitive Account API routes.
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const tokenSetSecret = await secretsQueries.findSocialTokenSetSecretByUserIdAndTarget(
         userId,
@@ -161,7 +162,8 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       // Stored provider tokens are identity data; require the same `identities` scope as the
       // other social/SSO identity endpoints.
       assertThat(scopes.has(UserScope.Identities), 'auth.forbidden', 403);
-      assertIdentityVerified(ctx);
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
 
       const tokenSetSecret =
         await secretsQueries.findEnterpriseSsoTokenSetSecretByUserIdAndConnectorId(
@@ -204,6 +206,13 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       // other social/SSO identity endpoints.
       assertThat(scopes.has(UserScope.Identities), 'auth.forbidden', 403);
 
+      // This endpoint returns a decrypted upstream bearer token. A Social verification record
+      // proves control of the provider identity, but it is not a second factor for the Logto
+      // account. Apply the same MFA-if-enrolled gate as the stored-token GET routes before any
+      // record lookup, token upsert, or decryption.
+      const user = await findUserById(userId);
+      assertSecondFactorVerifiedIfMfaEnrolled(ctx, user);
+
       const socialVerificationRecord = await buildVerificationRecordByIdAndType({
         type: VerificationType.Social,
         id: verificationRecordId,
@@ -226,10 +235,10 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
         })
       );
 
-      const user = await findUserByIdentity(target, userInfo.id);
+      const identityUser = await findUserByIdentity(target, userInfo.id);
 
       assertThat(
-        user && user.id === userId,
+        identityUser && identityUser.id === userId,
         new RequestError({
           code: 'user.identity_not_exists_in_current_user',
           status: 422,
@@ -247,7 +256,7 @@ export default function thirdPartyTokensRoutes<T extends UserRouter>(
       );
 
       const { metadata, iv, authTag, encryptedDek, ciphertext } = await upsertSocialTokenSetSecret(
-        user.id,
+        identityUser.id,
         tokenSecret
       );
 

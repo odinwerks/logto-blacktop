@@ -32,23 +32,35 @@ const koaOidcAuth = await pickDefault(import('./koa-oidc-auth.js'));
 const createTenantWithVerificationRecord = (
   data: Record<string, unknown>,
   userId: string | undefined = mockAccessToken.accountId
-) =>
-  new MockTenant(provider, {
-    verificationRecords: {
-      findActiveVerificationRecordById: jest.fn(async (id: string) => ({
-        id,
-        userId,
-        data,
-        expiresAt: Date.now() + 60_000,
+) => {
+  const record = {
+    id: 'verification-record-id',
+    userId,
+    data,
+    expiresAt: Date.now() + 60_000,
+  };
+
+  return new MockTenant(provider, {
+    // Resolve the token's client as first-party so qualifying records take the consume path.
+    applications: {
+      findApplicationById: jest.fn(async () => ({
+        id: mockAccessToken.clientId,
+        isThirdParty: false,
       })),
     },
+    verificationRecords: {
+      findActiveVerificationRecordById: jest.fn(async () => record),
+      consumeActiveVerificationRecordByIdAndUserId: jest.fn(async () => record),
+    },
   } as unknown as Partial2<Queries>);
+};
 
 /** A tenant whose lookup misses, as it does for an unknown or an expired record. */
 const createTenantWithoutVerificationRecord = () =>
   new MockTenant(provider, {
     verificationRecords: {
       findActiveVerificationRecordById: jest.fn(),
+      consumeActiveVerificationRecordByIdAndUserId: jest.fn(),
     },
   } as unknown as Partial2<Queries>);
 
@@ -149,18 +161,21 @@ describe('koaOidcAuth middleware', () => {
     };
     Sinon.stub(provider.AccessToken, 'find').resolves(mockAccessToken);
 
-    await koaOidcAuth(
-      createTenantWithVerificationRecord({
-        type: VerificationType.Password,
-        identifier: {
-          type: AdditionalIdentifier.UserId,
-          value: mockAccessToken.accountId,
-        },
-        verified: true,
-      })
-    )(ctx, next);
+    const tenant = createTenantWithVerificationRecord({
+      type: VerificationType.Password,
+      identifier: {
+        type: AdditionalIdentifier.UserId,
+        value: mockAccessToken.accountId,
+      },
+      verified: true,
+    });
+
+    await koaOidcAuth(tenant)(ctx, next);
 
     expect(ctx.auth.identityVerified).toBe(true);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).toHaveBeenCalledWith('verification-record-id', mockAccessToken.accountId);
   });
 
   it.each([
@@ -215,19 +230,22 @@ describe('koaOidcAuth middleware', () => {
     };
     Sinon.stub(provider.AccessToken, 'find').resolves(mockAccessToken);
 
-    await koaOidcAuth(
-      createTenantWithVerificationRecord({
-        type: VerificationType.EmailVerificationCode,
-        identifier: {
-          type: SignInIdentifier.Email,
-          value: 'foo@example.com',
-        },
-        templateType: TemplateType.BindMfa,
-        verified: true,
-      })
-    )(ctx, next);
+    const tenant = createTenantWithVerificationRecord({
+      type: VerificationType.EmailVerificationCode,
+      identifier: {
+        type: SignInIdentifier.Email,
+        value: 'foo@example.com',
+      },
+      templateType: TemplateType.BindMfa,
+      verified: true,
+    });
+
+    await koaOidcAuth(tenant)(ctx, next);
 
     expect(ctx.auth.identityVerified).toBe(false);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
   });
 
   it('should not set identityVerified with a verified WebAuthn registration record', async () => {
@@ -240,17 +258,20 @@ describe('koaOidcAuth middleware', () => {
     };
     Sinon.stub(provider.AccessToken, 'find').resolves(mockAccessToken);
 
-    await koaOidcAuth(
-      createTenantWithVerificationRecord({
-        type: VerificationType.WebAuthn,
-        userId: mockAccessToken.accountId,
-        verified: true,
-        registrationChallenge: 'challenge',
-        registrationRpId: 'logto.test',
-      })
-    )(ctx, next);
+    const tenant = createTenantWithVerificationRecord({
+      type: VerificationType.WebAuthn,
+      userId: mockAccessToken.accountId,
+      verified: true,
+      registrationChallenge: 'challenge',
+      registrationRpId: 'logto.test',
+    });
+
+    await koaOidcAuth(tenant)(ctx, next);
 
     expect(ctx.auth.identityVerified).toBe(false);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
   });
 
   /** A verified password record, which is accepted unless the case overrides what invalidates it. */
@@ -290,10 +311,14 @@ describe('koaOidcAuth middleware', () => {
       },
     };
     Sinon.stub(provider.AccessToken, 'find').resolves(mockAccessToken);
+    const testTenant = tenant();
 
-    await koaOidcAuth(tenant())(ctx, next);
+    await koaOidcAuth(testTenant)(ctx, next);
 
     expect(ctx.auth.identityVerified).toBe(false);
+    expect(
+      testTenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
   });
 
   it('expect to throw if authorization header is missing', async () => {

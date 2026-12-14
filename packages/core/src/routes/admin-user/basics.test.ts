@@ -578,12 +578,23 @@ describe('adminUserRoutes', () => {
       .patch(`/users/${mockedUserId}/is-suspended`)
       .send({ isSuspended: true });
     expect(updateUserById).toHaveBeenCalledWith(mockedUserId, { isSuspended: true });
-    expect(signOutUser).toHaveBeenCalledWith(mockedUserId);
+    expect(revokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockedUserId);
+    expect(signOutUser).not.toHaveBeenCalled();
     expect(response.status).toEqual(200);
     expect(response.body).toEqual({
       ...mockUserResponse,
       isSuspended: true,
     });
+  });
+
+  it('does not revoke credentials when a user is unsuspended', async () => {
+    const response = await userRequest
+      .patch('/users/foo/is-suspended')
+      .send({ isSuspended: false });
+
+    expect(response.status).toEqual(200);
+    expect(revokeUserSessionsAndGrants).not.toHaveBeenCalled();
+    expect(signOutUser).not.toHaveBeenCalled();
   });
 
   it('DELETE /users/:userId', async () => {

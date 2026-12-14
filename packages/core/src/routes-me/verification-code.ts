@@ -4,7 +4,9 @@ import { object, string } from 'zod';
 
 import koaGuard from '#src/middleware/koa-guard.js';
 import type { RouterInitArgs } from '#src/routes/types.js';
+import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
+import { assertFirstPartyClient } from '#src/utils/assert-first-party-client.js';
 
 import RequestError from '../errors/RequestError/index.js';
 import assertThat from '../utils/assert-that.js';
@@ -32,6 +34,9 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
       body: object({ email: emailIdentifierGuard, locale: string().optional() }),
     }),
     async (ctx, next) => {
+      await assertFirstPartyClient(tenant.queries, ctx.auth.clientId, {
+        requireClientId: true,
+      });
       const { locale: bodyLocale, ...payload } = ctx.guard.body;
       // Pass locale verbatim. The connector handles its own fallback chain
       // (ka-GE → ka → en → first-available), but cannot expand base tags back
@@ -39,6 +44,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
       // fallback when translations are stored under region-specific keys.
       const overrideLocale = bodyLocale?.trim();
       const { uiLocales } = getLogtoCookie(ctx);
+      const clientIp = getTrustedClientIp(ctx.request);
       // Create the passcode inside `send` so a rate-limited request neither creates a passcode nor
       // deletes the recipient's existing unconsumed one (createPasscode replaces prior codes).
       const send = async () => {
@@ -46,7 +52,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
         return sendPasscode(code, {
           locale: overrideLocale ?? ctx.locale,
           ...(uiLocales && { uiLocales }),
-          ip: ctx.request.ip,
+          ip: clientIp,
         });
       };
 
@@ -55,7 +61,7 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
         {
           action: SentinelActivityAction.VerificationCodeSend,
           recipient: ctx.guard.body.email,
-          ip: ctx.ip,
+          ip: clientIp,
         },
         send
       );
@@ -75,6 +81,9 @@ export default function verificationCodeRoutes<T extends AuthedMeRouter>(
       }),
     }),
     async (ctx, next) => {
+      await assertFirstPartyClient(tenant.queries, ctx.auth.clientId, {
+        requireClientId: true,
+      });
       const { id: userId } = ctx.auth;
       const { verificationCode, ...identifier } = ctx.guard.body;
 

@@ -45,4 +45,18 @@ export class VerificationRecordQueries {
       and ${fields.userId} = ${userId}
     `);
   };
+
+  /**
+   * Atomically consumes an active verification record for one user. The delete returns a row only
+   * for the request that wins the race; replay, wrong-user, and expired uses return no row.
+   */
+  public consumeActiveVerificationRecordByIdAndUserId = async (id: string, userId: string) => {
+    return this.pool.maybeOne<VerificationRecord>(sql`
+      delete from ${table}
+      where ${fields.id} = ${id}
+      and ${fields.userId} = ${userId}
+      and ${fields.expiresAt} > now()
+      returning *
+    `);
+  };
 }
