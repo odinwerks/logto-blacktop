@@ -93,7 +93,10 @@ describe('account social identity MFA gates', () => {
       tenantContext,
     });
 
-  const mutate = (request: ReturnType<typeof buildRequester>, method: 'post' | 'put' | 'delete') => {
+  const mutate = (
+    request: ReturnType<typeof buildRequester>,
+    method: 'post' | 'put' | 'delete'
+  ) => {
     if (method === 'delete') {
       return request.delete('/my-account/identities/connector1');
     }

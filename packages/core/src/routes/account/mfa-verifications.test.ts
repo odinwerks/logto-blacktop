@@ -7,6 +7,7 @@ import {
   type User,
 } from '@logto/schemas';
 import { createMockUtils, pickDefault } from '@logto/shared/esm';
+import type { Nullable } from '@silverhand/essentials';
 
 import {
   mockSignInExperience,
@@ -43,7 +44,9 @@ await mockEsmWithActual('#src/libraries/verification.js', () => ({
   buildVerificationRecordByIdAndType: mockBuildVerificationRecordByIdAndType,
 }));
 
-const mockRevokeUserSessionsAndGrants = jest.fn(async () => {});
+const mockRevokeUserSessionsAndGrants = jest.fn(async () => {
+  // Session revocation is asserted through the mock calls only.
+});
 
 await mockEsmWithActual('#src/libraries/session/revoke-user.js', () => ({
   revokeUserSessionsAndGrants: mockRevokeUserSessionsAndGrants,
@@ -52,11 +55,18 @@ await mockEsmWithActual('#src/libraries/session/revoke-user.js', () => ({
 const mockedQueries = {
   users: {
     findUserById: jest.fn(async () => mockUser),
-    findUserByWebAuthnCredential: jest.fn(async (): Promise<User | null> => null),
+    findUserByWebAuthnCredential: jest.fn(async (): Promise<Nullable<User>> => null),
     updateUserById: jest.fn(async (_userId: string, data: Partial<User>) => ({
       ...mockUser,
       ...data,
     })),
+    updateUserWebAuthnMfaVerificationName: jest.fn(
+      async (_userId: string, _verificationId: string, _name: string): Promise<Nullable<User>> =>
+        mockUser
+    ),
+    deleteUserMfaVerificationById: jest.fn(
+      async (_userId: string, _verificationId: string): Promise<Nullable<User>> => mockUser
+    ),
   },
   signInExperiences: {
     findDefaultSignInExperience: jest.fn(async () => ({
@@ -69,7 +79,13 @@ const mockedQueries = {
   },
 } satisfies Partial2<Queries>;
 
-const { findUserById, findUserByWebAuthnCredential, updateUserById } = mockedQueries.users;
+const {
+  findUserById,
+  findUserByWebAuthnCredential,
+  updateUserById,
+  updateUserWebAuthnMfaVerificationName,
+  deleteUserMfaVerificationById,
+} = mockedQueries.users;
 const { findDefaultSignInExperience } = mockedQueries.signInExperiences;
 
 const accountMfaRoutes = await pickDefault(import('./mfa-verifications.js'));
@@ -560,6 +576,30 @@ describe('account mfa verification routes', () => {
         .send({ name: 'new-name' });
 
       expect(response.status).toBe(200);
+      // The rename is applied against the current row, never by writing back the array read
+      // earlier, which could roll back a concurrent counter advance or backup-code consumption.
+      expect(updateUserWebAuthnMfaVerificationName).toHaveBeenCalledWith(
+        mockUser.id,
+        mockUserWebAuthnMfaVerification.id,
+        'new-name'
+      );
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('should return not found when the entry disappeared before the atomic rename', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserWebAuthnMfaVerification],
+      });
+      updateUserWebAuthnMfaVerificationName.mockResolvedValueOnce(null);
+
+      const response = await accountRequest
+        .patch(`/my-account/mfa-verifications/${mockUserWebAuthnMfaVerification.id}/name`)
+        .send({ name: 'new-name' });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'verification_record.not_found' });
+      expect(updateUserById).not.toHaveBeenCalled();
     });
 
     it('should reject when passkey field is not editable', async () => {
@@ -611,17 +651,32 @@ describe('account mfa verification routes', () => {
 
       // Fields.mfa = Edit, so should pass
       expect(response.status).toBe(204);
-      expect(updateUserById).toHaveBeenCalledWith(
+      expect(deleteUserMfaVerificationById).toHaveBeenCalledWith(
         mockUser.id,
-        expect.objectContaining({
-          mfaVerifications: [],
-        })
+        mockUserTotpMfaVerification.id
       );
-      expect(getLastUpdatePayload()).not.toHaveProperty('logtoConfig');
+      // The stale array read above is never written back.
+      expect(updateUserById).not.toHaveBeenCalled();
       // Removing a factor revokes every other session and grant, keeping the current browser.
       expect(mockRevokeUserSessionsAndGrants).toHaveBeenCalledWith(expect.anything(), mockUser.id, {
         keepSessionUid: 'current-session',
       });
+    });
+
+    it('should return not found when the entry disappeared before the atomic delete', async () => {
+      findUserById.mockResolvedValueOnce({
+        ...mockUser,
+        mfaVerifications: [mockUserTotpMfaVerification],
+      });
+      deleteUserMfaVerificationById.mockResolvedValueOnce(null);
+
+      const response = await accountRequest.delete(
+        `/my-account/mfa-verifications/${mockUserTotpMfaVerification.id}`
+      );
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'verification_record.not_found' });
+      expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
     });
 
     it('should reject WebAuthn deletion when passkey field is not editable', async () => {
@@ -687,6 +742,7 @@ describe('account mfa verification routes', () => {
 
       expect(response.status).toBe(401);
       expect(updateUserById).not.toHaveBeenCalled();
+      expect(deleteUserMfaVerificationById).not.toHaveBeenCalled();
       expect(mockRevokeUserSessionsAndGrants).not.toHaveBeenCalled();
     });
 

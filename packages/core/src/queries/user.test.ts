@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { MfaFactor, Users } from '@logto/schemas';
 import { createMockPool, createMockQueryResult, sql } from '@silverhand/slonik';
 
@@ -8,6 +9,8 @@ import type { QueryType } from '#src/utils/test-utils.js';
 import { expectSqlAssert } from '#src/utils/test-utils.js';
 
 const { jest } = import.meta;
+
+const normalize = (value: string) => value.replaceAll(/\s+/g, ' ').trim();
 
 const mockQuery: jest.MockedFunction<QueryType> = jest.fn();
 
@@ -30,6 +33,8 @@ const {
   hasUserWithIdentity,
   hasUserWithPhone,
   updateUserById,
+  updateUserWebAuthnMfaVerificationName,
+  deleteUserMfaVerificationById,
   updateUserWebAuthnMfaVerification,
   updateUserTotpMfaVerificationLastUsed,
   consumeUserBackupCode,
@@ -343,6 +348,182 @@ describe('user query', () => {
     });
 
     await expect(updateUserById(id, { username })).resolves.toEqual(databaseValue);
+  });
+
+  describe('updateUserById preserves monotonic MFA state', () => {
+    const mfaVerifications = [
+      {
+        id: 'webauthn-id',
+        type: MfaFactor.WebAuthn as const,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        credentialId: 'credential-id',
+        publicKey: 'public-key',
+        counter: 5,
+        agent: 'agent',
+        name: 'renamed',
+      },
+      {
+        id: 'backup-code-id',
+        type: MfaFactor.BackupCode as const,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        codes: [{ code: '0123456789' }],
+      },
+    ];
+
+    it('merges a full array against the current row in one statement', async () => {
+      const id = 'foo';
+      mockQuery.mockClear();
+
+      mockQuery.mockImplementationOnce(async (sql, values) => {
+        const query = normalize(sql);
+        expect(query).toMatch(/^update "users" set "mfa_verifications" = \(/);
+        // Matching entries are joined from the row being updated, not from the caller's read.
+        expect(query).toContain(
+          `from jsonb_array_elements(coalesce("mfa_verifications"::jsonb, '[]'::jsonb)) as current_mfa(stored_item)`
+        );
+        expect(query).toContain(
+          `where stored_item->>'id' = incoming.item->>'id' and stored_item->>'type' = incoming.item->>'type'`
+        );
+        // A higher stored WebAuthn counter wins over the incoming one.
+        expect(query).toContain(
+          `or (existing.item->>'counter')::numeric > (incoming.item->>'counter')::numeric ) then incoming.item || jsonb_build_object('counter', existing.item->'counter')`
+        );
+        // A higher stored TOTP time step wins over the incoming one.
+        expect(query).toContain(
+          `then incoming.item || jsonb_build_object( 'lastUsedTimeStep', existing.item->'lastUsedTimeStep' )`
+        );
+        // A consumed backup code keeps its stored usedAt.
+        expect(query).toContain(
+          `where stored_code->>'code' = code_item->>'code' and coalesce(stored_code->>'usedAt', '') <> ''`
+        );
+        expect(query).toMatch(/where "id" = \$\d+ returning \*$/);
+        expect(values).toEqual([
+          MfaFactor.WebAuthn,
+          MfaFactor.TOTP,
+          MfaFactor.BackupCode,
+          JSON.stringify(mfaVerifications),
+          id,
+        ]);
+
+        return createMockQueryResult([databaseValue]);
+      });
+
+      await expect(updateUserById(id, { mfaVerifications })).resolves.toEqual(databaseValue);
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes other fields in the same transaction after the merge', async () => {
+      const id = 'foo';
+      const logtoConfig = { mfa: { enabled: true } };
+      mockQuery.mockClear();
+      mockQuery.mockImplementation(async () => createMockQueryResult([databaseValue]));
+
+      await expect(updateUserById(id, { mfaVerifications, logtoConfig })).resolves.toEqual(
+        databaseValue
+      );
+
+      const statements = mockQuery.mock.calls.map(([sql]) => normalize(sql));
+
+      const mergeIndex = statements.findIndex((statement) =>
+        statement.startsWith('update "users" set "mfa_verifications" = (')
+      );
+      const restIndex = statements.findIndex((statement) =>
+        statement.startsWith('update "users" set "logto_config"')
+      );
+      expect(mergeIndex).toBeGreaterThanOrEqual(0);
+      expect(restIndex).toBeGreaterThan(mergeIndex);
+      expect(statements.some((statement) => statement.includes('"mfa_verifications"=$'))).toBe(
+        false
+      );
+
+      mockQuery.mockReset();
+    });
+
+    it('throws when the user does not exist', async () => {
+      mockQuery.mockImplementationOnce(async () => createMockQueryResult([]));
+
+      await expect(updateUserById('missing', { mfaVerifications })).rejects.toThrow();
+    });
+  });
+
+  it('updateUserWebAuthnMfaVerificationName renames in place', async () => {
+    const id = 'foo';
+    const mfaVerificationId = 'webauthn-id';
+    const name = 'new-name';
+    const expectSql = sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = $1 and item->>'type' = $2
+              then item || jsonb_build_object('name', $3::text)
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = $4
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = $5
+            and item->>'type' = $6
+        )
+      returning *
+    `;
+
+    mockQuery.mockImplementationOnce(async (sql, values) => {
+      expectSqlAssert(sql, expectSql.sql);
+      expect(values).toEqual([
+        mfaVerificationId,
+        MfaFactor.WebAuthn,
+        name,
+        id,
+        mfaVerificationId,
+        MfaFactor.WebAuthn,
+      ]);
+
+      return createMockQueryResult([databaseValue]);
+    });
+
+    await expect(
+      updateUserWebAuthnMfaVerificationName(id, mfaVerificationId, name)
+    ).resolves.toEqual(databaseValue);
+  });
+
+  it('deleteUserMfaVerificationById removes one entry in place', async () => {
+    const id = 'foo';
+    const mfaVerificationId = 'totp-id';
+    const expectSql = sql`
+      update ${table}
+      set ${fields.mfaVerifications} = coalesce(
+        (
+          select jsonb_agg(item order by ordinal)
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+          where item->>'id' is distinct from $1
+        ),
+        '[]'::jsonb
+      )
+      where ${fields.id} = $2
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = $3
+        )
+      returning *
+    `;
+
+    mockQuery.mockImplementationOnce(async (sql, values) => {
+      expectSqlAssert(sql, expectSql.sql);
+      expect(values).toEqual([mfaVerificationId, id, mfaVerificationId]);
+
+      return createMockQueryResult([databaseValue]);
+    });
+
+    await expect(deleteUserMfaVerificationById(id, mfaVerificationId)).resolves.toEqual(
+      databaseValue
+    );
   });
 
   it('updateUserWebAuthnMfaVerification advances the counter only from a lower stored value', async () => {
@@ -684,3 +865,4 @@ describe('user query', () => {
     await expect(countUsers({ customData })).resolves.toEqual({ count: 1 });
   });
 });
+/* eslint-enable max-lines */

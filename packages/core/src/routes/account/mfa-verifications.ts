@@ -44,7 +44,13 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
   ...[router, { queries, libraries }]: RouterInitArgs<T>
 ) {
   const {
-    users: { updateUserById, findUserById, findUserByWebAuthnCredential },
+    users: {
+      updateUserById,
+      updateUserWebAuthnMfaVerificationName,
+      deleteUserMfaVerificationById,
+      findUserById,
+      findUserByWebAuthnCredential,
+    },
     signInExperiences: { findDefaultSignInExperience },
   } = queries;
 
@@ -509,13 +515,14 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
       );
       assertThat(mfaVerification, 'verification_record.not_found');
 
-      const updatedUser = await updateUserById(userId, {
-        mfaVerifications: user.mfaVerifications.map((mfaVerification) =>
-          mfaVerification.id === ctx.guard.params.verificationId
-            ? { ...mfaVerification, name }
-            : mfaVerification
-        ),
-      });
+      // Rename in place against the current row: rewriting the array read above could roll back a
+      // concurrent WebAuthn counter advance or backup-code consumption.
+      const updatedUser = await updateUserWebAuthnMfaVerificationName(
+        userId,
+        ctx.guard.params.verificationId,
+        name
+      );
+      assertThat(updatedUser, 'verification_record.not_found');
 
       ctx.appendDataHookContext('User.Data.Updated', { user: updatedUser });
 
@@ -559,12 +566,12 @@ export default function mfaVerificationsRoutes<T extends UserRouter>(
         'account_center.field_not_editable'
       );
 
-      const mfaVerifications = user.mfaVerifications.filter(
-        (mfaVerification) => mfaVerification.id !== ctx.guard.params.verificationId
+      // Remove the entry from the current row instead of writing back the stale array.
+      const updatedUser = await deleteUserMfaVerificationById(
+        userId,
+        ctx.guard.params.verificationId
       );
-      const updatedUser = await updateUserById(userId, {
-        mfaVerifications,
-      });
+      assertThat(updatedUser, 'verification_record.not_found');
 
       // The removed factor may have been what authorized the other sessions: revoke every other
       // session and grant, keeping only the browser that performed the change.

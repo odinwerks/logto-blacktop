@@ -151,7 +151,11 @@ export default function additionalRoutes<T extends IRouterParamContext>(
         );
 
       await withMessageRateGuard(
-        await buildMessageRateGuard({ sentinelActivities, logtoConfigs, pool: tenant.queries.pool }),
+        await buildMessageRateGuard({
+          sentinelActivities,
+          logtoConfigs,
+          pool: tenant.queries.pool,
+        }),
         {
           action: SentinelActivityAction.VerificationCodeSend,
           recipient,

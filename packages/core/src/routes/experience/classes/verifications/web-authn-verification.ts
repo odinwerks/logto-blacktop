@@ -318,8 +318,7 @@ export class SignInPasskeyVerification
     assertThat(this.authenticationChallenge, 'session.passkey_sign_in.pending_info_not_found');
     assertThat(this.authenticationRpId === hostname, 'session.passkey_sign_in.conflict_rp_id');
 
-    const { findUserByWebAuthnCredential, updateUserWebAuthnMfaVerification } =
-      this.queries.users;
+    const { findUserByWebAuthnCredential, updateUserWebAuthnMfaVerification } = this.queries.users;
 
     // Find user by credential ID and rpId
     const user = await findUserByWebAuthnCredential(payload.id, this.authenticationRpId);

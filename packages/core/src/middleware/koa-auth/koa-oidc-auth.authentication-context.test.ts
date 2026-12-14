@@ -372,10 +372,7 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
     const firstCtx = createRequestContext();
     const secondCtx = createRequestContext();
 
-    await Promise.all([
-      koaOidcAuth(tenant)(firstCtx, next),
-      koaOidcAuth(tenant)(secondCtx, next),
-    ]);
+    await Promise.all([koaOidcAuth(tenant)(firstCtx, next), koaOidcAuth(tenant)(secondCtx, next)]);
 
     const authResults = [firstCtx.auth, secondCtx.auth];
     expect(authResults.filter((auth) => auth.identityVerified)).toHaveLength(1);
@@ -402,19 +399,16 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
         verified: true,
       },
     ],
-  ])(
-    'should set identityVerified but NOT second factor for %s',
-    async (_, recordData) => {
-      const auth = await runMiddleware(
-        createTenantWithApplication({ isThirdParty: false }, recordData),
-        buildAccessToken({ some: 'claim' }),
-        'verification-record-id'
-      );
+  ])('should set identityVerified but NOT second factor for %s', async (_, recordData) => {
+    const auth = await runMiddleware(
+      createTenantWithApplication({ isThirdParty: false }, recordData),
+      buildAccessToken({ some: 'claim' }),
+      'verification-record-id'
+    );
 
-      expect(auth).toMatchObject({ identityVerified: true });
-      expect(isSecondFactorVerified(ctx.auth)).toBe(false);
-    }
-  );
+    expect(auth).toMatchObject({ identityVerified: true });
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+  });
 
   it.each([
     [
@@ -496,23 +490,20 @@ describe('koaOidcAuth middleware with an OIDC authentication context', () => {
         authenticationChallenge: 'auth-challenge-1',
       },
     ],
-  ])(
-    'should set neither identityVerified nor second factor for %s',
-    async (_, recordData) => {
-      const tenant = createTenantWithApplication({ isThirdParty: false }, recordData);
-      const auth = await runMiddleware(
-        tenant,
-        buildAccessToken({ some: 'claim' }),
-        'verification-record-id'
-      );
+  ])('should set neither identityVerified nor second factor for %s', async (_, recordData) => {
+    const tenant = createTenantWithApplication({ isThirdParty: false }, recordData);
+    const auth = await runMiddleware(
+      tenant,
+      buildAccessToken({ some: 'claim' }),
+      'verification-record-id'
+    );
 
-      expect(auth).toMatchObject({ identityVerified: false });
-      expect(isSecondFactorVerified(ctx.auth)).toBe(false);
-      expect(
-        tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
-      ).not.toHaveBeenCalled();
-    }
-  );
+    expect(auth).toMatchObject({ identityVerified: false });
+    expect(isSecondFactorVerified(ctx.auth)).toBe(false);
+    expect(
+      tenant.queries.verificationRecords.consumeActiveVerificationRecordByIdAndUserId
+    ).not.toHaveBeenCalled();
+  });
 
   it.each([
     [

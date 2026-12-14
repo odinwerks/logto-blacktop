@@ -7,7 +7,8 @@ import type { CommonQueryMethods } from '@silverhand/slonik';
 import { sql } from '@silverhand/slonik';
 
 import { buildUpdateWhereWithPool } from '#src/database/update-where.js';
-import { DeletionError } from '#src/errors/SlonikError/index.js';
+import { DeletionError, UpdateError } from '#src/errors/SlonikError/index.js';
+import assertThat from '#src/utils/assert-that.js';
 import type { Search } from '#src/utils/search.js';
 import { buildConditionsFromSearch } from '#src/utils/search.js';
 import type { OmitAutoSetFields } from '#src/utils/sql.js';
@@ -73,6 +74,107 @@ export const userSearchKeys = Object.freeze([
  * keys, see {@link userSearchKeys}.
  */
 export const userSearchFields = Object.freeze(Object.values(pick(Users.fields, ...userSearchKeys)));
+
+/**
+ * Write a full `mfa_verifications` array without rolling back single-use or monotonic state.
+ *
+ * Callers build the array from an earlier read, so a concurrent assertion or backup-code
+ * consumption may have committed in between. The merge runs inside the `UPDATE` against the
+ * current row: for an incoming entry whose `id` and `type` match a stored entry, the stored
+ * WebAuthn `counter` and TOTP `lastUsedTimeStep` win when they are higher, and a stored backup
+ * code's non-empty `usedAt` is kept. Entries the caller omitted are removed.
+ */
+const mergeMfaVerificationsSql = (
+  mfaVerifications: NonNullable<CreateUser['mfaVerifications']>
+) => sql`
+  (
+    select coalesce(
+      jsonb_agg(
+        case
+          when existing.item is null then incoming.item
+          when incoming.item->>'type' = ${MfaFactor.WebAuthn}
+            and jsonb_typeof(existing.item->'counter') = 'number'
+            and (
+              coalesce(jsonb_typeof(incoming.item->'counter'), '') <> 'number'
+              or (existing.item->>'counter')::numeric > (incoming.item->>'counter')::numeric
+            )
+            then incoming.item || jsonb_build_object('counter', existing.item->'counter')
+          when incoming.item->>'type' = ${MfaFactor.TOTP}
+            and jsonb_typeof(existing.item->'lastUsedTimeStep') = 'number'
+            and (
+              coalesce(jsonb_typeof(incoming.item->'lastUsedTimeStep'), '') <> 'number'
+              or (existing.item->>'lastUsedTimeStep')::numeric
+                > (incoming.item->>'lastUsedTimeStep')::numeric
+            )
+            then incoming.item || jsonb_build_object(
+              'lastUsedTimeStep', existing.item->'lastUsedTimeStep'
+            )
+          when incoming.item->>'type' = ${MfaFactor.BackupCode}
+            and jsonb_typeof(incoming.item->'codes') = 'array'
+            and jsonb_typeof(existing.item->'codes') = 'array'
+            then jsonb_set(
+              incoming.item,
+              '{codes}',
+              coalesce(
+                (
+                  select jsonb_agg(
+                    case
+                      when coalesce(code_item->>'usedAt', '') = ''
+                        then coalesce(
+                          code_item || (
+                            select jsonb_build_object('usedAt', stored_code->'usedAt')
+                            from jsonb_array_elements(existing.item->'codes') as stored(stored_code)
+                            where stored_code->>'code' = code_item->>'code'
+                              and coalesce(stored_code->>'usedAt', '') <> ''
+                            limit 1
+                          ),
+                          code_item
+                        )
+                      else code_item
+                    end
+                    order by code_ordinal
+                  )
+                  from jsonb_array_elements(incoming.item->'codes')
+                    with ordinality as incoming_code(code_item, code_ordinal)
+                ),
+                '[]'::jsonb
+              )
+            )
+          else incoming.item
+        end
+        order by incoming.ordinal
+      ),
+      '[]'::jsonb
+    )
+    from jsonb_array_elements(${JSON.stringify(mfaVerifications)}::jsonb)
+      with ordinality as incoming(item, ordinal)
+    left join lateral (
+      select stored_item as item
+      from jsonb_array_elements(coalesce(${fields.mfaVerifications}::jsonb, '[]'::jsonb))
+        as current_mfa(stored_item)
+      where stored_item->>'id' = incoming.item->>'id'
+        and stored_item->>'type' = incoming.item->>'type'
+      limit 1
+    ) as existing on true
+  )
+`;
+
+const updateMfaVerificationsById = async (
+  connection: CommonQueryMethods,
+  id: string,
+  mfaVerifications: NonNullable<CreateUser['mfaVerifications']>
+) => {
+  const user = await connection.maybeOne<User>(sql`
+    update ${table}
+    set ${fields.mfaVerifications} = ${mergeMfaVerificationsSql(mfaVerifications)}
+    where ${fields.id} = ${id}
+    returning *
+  `);
+
+  assertThat(user, new UpdateError(Users, { where: { id } }));
+
+  return user;
+};
 
 export const createUserQueries = (pool: CommonQueryMethods) => {
   const findUserByUsername = async (username: string, caseSensitive: boolean) =>
@@ -447,19 +549,88 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
       validatePhoneNumber(set.primaryPhone);
     }
 
-    return updateUser({
-      set: {
-        ...set,
-        ...cond(
-          set.primaryPhone && {
-            primaryPhone: new PhoneNumberParser(set.primaryPhone).internationalNumber,
-          }
-        ),
-      },
-      where: { id },
-      jsonbMode,
+    const { mfaVerifications, ...rest } = set;
+    const restSet = {
+      ...rest,
+      ...cond(
+        rest.primaryPhone && {
+          primaryPhone: new PhoneNumberParser(rest.primaryPhone).internationalNumber,
+        }
+      ),
+    };
+
+    if (!mfaVerifications) {
+      return updateUser({ set: restSet, where: { id }, jsonbMode });
+    }
+
+    const hasRest = Object.values<unknown>(restSet).some((value) => value !== undefined);
+
+    if (!hasRest) {
+      return updateMfaVerificationsById(pool, id, mfaVerifications);
+    }
+
+    // The merge statement takes the row lock first, so the remaining fields land in the same
+    // transaction without another writer interleaving.
+    return pool.transaction(async (connection) => {
+      await updateMfaVerificationsById(connection, id, mfaVerifications);
+
+      return buildUpdateWhereWithPool(connection)(Users, true)({
+        set: restSet,
+        where: { id },
+        jsonbMode,
+      });
     });
   };
+
+  /** Atomically rename one WebAuthn entry against the current row. */
+  const updateUserWebAuthnMfaVerificationName = async (
+    id: string,
+    mfaVerificationId: string,
+    name: string
+  ) =>
+    pool.maybeOne<User>(sql`
+      update ${table}
+      set ${fields.mfaVerifications} = (
+        select jsonb_agg(
+          case
+            when item->>'id' = ${mfaVerificationId} and item->>'type' = ${MfaFactor.WebAuthn}
+              then item || jsonb_build_object('name', ${name}::text)
+            else item
+          end
+          order by ordinal
+        )
+        from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+      )
+      where ${fields.id} = ${id}
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = ${mfaVerificationId}
+            and item->>'type' = ${MfaFactor.WebAuthn}
+        )
+      returning *
+    `);
+
+  /** Atomically remove one MFA entry from the current row. */
+  const deleteUserMfaVerificationById = async (id: string, mfaVerificationId: string) =>
+    pool.maybeOne<User>(sql`
+      update ${table}
+      set ${fields.mfaVerifications} = coalesce(
+        (
+          select jsonb_agg(item order by ordinal)
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) with ordinality as mfa(item, ordinal)
+          where item->>'id' is distinct from ${mfaVerificationId}
+        ),
+        '[]'::jsonb
+      )
+      where ${fields.id} = ${id}
+        and exists (
+          select 1
+          from jsonb_array_elements(${fields.mfaVerifications}::jsonb) as mfa(item)
+          where item->>'id' = ${mfaVerificationId}
+        )
+      returning *
+    `);
 
   /**
    * Atomically refresh WebAuthn assertion metadata and advance its signature counter.
@@ -701,6 +872,8 @@ export const createUserQueries = (pool: CommonQueryMethods) => {
     findUsers,
     findUsersByIds,
     updateUserById,
+    updateUserWebAuthnMfaVerificationName,
+    deleteUserMfaVerificationById,
     updateUserWebAuthnMfaVerification,
     updateUserTotpMfaVerificationLastUsed,
     consumeUserBackupCode,
