@@ -122,6 +122,44 @@ describe('sendMessage()', () => {
     );
   });
 
+  it('should escape HTML payload values and strip subject control characters', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    const connector = await createConnector({
+      getConfig,
+      getI18nEmailTemplate: vi.fn().mockResolvedValue({
+        subject: 'Invitation {{user.name}}',
+        content: '<p>{{user.displayName}}</p>',
+        contentType: 'text/html',
+      }),
+    });
+
+    await connector.sendMessage({
+      to: 'to@email.com',
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+
+    expect(vi.mocked(SESv2Client.prototype.send).mock.lastCall?.[0]).toMatchObject({
+      input: {
+        Content: {
+          Simple: {
+            Subject: { Data: 'Invitation LogtoBcc: attacker@example.com', Charset: 'utf8' },
+            Body: {
+              Html: {
+                Data: '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>',
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
   it('should honor sendFrom and replyTo of the i18n email template', async () => {
     const connector = await createConnector({ getConfig, getI18nEmailTemplate });
     const toMail = 'to@email.com';

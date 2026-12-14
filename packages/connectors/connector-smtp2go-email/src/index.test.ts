@@ -189,6 +189,91 @@ describe('SMTP2GO Email connector', () => {
     });
   });
 
+  it('should escape HTML payload values and strip subject control characters in default templates', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockResolvedValue(undefined);
+    getConfig.mockResolvedValue({
+      ...mockedConfig,
+      templates: mockedConfig.templates.map((template) =>
+        template.usageType === TemplateType.Generic
+          ? {
+              ...template,
+              type: ContentType.Html,
+              subject: 'Invitation {{user.name}}',
+              content: '<p>{{user.displayName}}</p>',
+            }
+          : template
+      ),
+    });
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      html_body:
+        '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>',
+    });
+
+    await connector.sendMessage({
+      to: toEmail,
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
+  it('should escape HTML payload values and strip subject control characters in custom templates', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation {{user.name}}',
+      content: '<p>{{user.displayName}}</p>',
+      contentType: 'text/html',
+    });
+    getConfig.mockResolvedValue(mockedConfig);
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      html_body:
+        '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>',
+    });
+
+    await connector.sendMessage({
+      to: toEmail,
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
+  it('should keep plaintext payload values unescaped while sanitizing the subject', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation {{user.name}}',
+      content: '{{user.displayName}}',
+      contentType: 'text/plain',
+    });
+    getConfig.mockResolvedValue(mockedConfig);
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      text_body: maliciousName,
+    });
+
+    await connector.sendMessage({
+      to: toEmail,
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
   it('should preserve statusCode and body on HTTP errors', async () => {
     nock('https://api.smtp2go.com')
       .post('/v3/email/send')

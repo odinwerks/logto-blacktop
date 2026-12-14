@@ -18,6 +18,7 @@ import {
   getConfigTemplateByType,
   parseSendFrom,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getLocalizedPayload,
   validateConfig,
 } from '@logto/connector-kit';
@@ -58,8 +59,7 @@ type BuildMailJunkyBodyInput = {
 
 const buildParameters = (input: BuildMailJunkyBodyInput): PublicParameters => {
   const { to, subject, content, contentType = 'text/html', payload, fromEmail, fromName } = input;
-  const renderedSubject = replaceSendMessageHandlebars(subject, payload);
-  const renderedContent = replaceSendMessageHandlebars(content, payload);
+  const renderedSubject = replaceSendMessageSubjectHandlebars(subject, payload);
 
   const base: PublicParameters = {
     from: formatMailbox(fromEmail, fromName),
@@ -70,9 +70,11 @@ const buildParameters = (input: BuildMailJunkyBodyInput): PublicParameters => {
   if (contentType === 'text/plain') {
     return {
       ...base,
-      text: renderedContent,
+      text: replaceSendMessageHandlebars(content, payload),
     };
   }
+
+  const renderedContent = replaceSendMessageHandlebars(content, payload, { escapeHtml: true });
 
   return {
     ...base,

@@ -17,6 +17,7 @@ import {
   validateConfig,
   TemplateType,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getLocalizedPayload,
 } from '@logto/connector-kit';
 
@@ -31,7 +32,7 @@ const getDataFromDeliveryConfig = (
   payload: SendMessagePayload
 ): Record<string, string | undefined> => {
   const commonData = {
-    subject: subject && replaceSendMessageHandlebars(subject, payload),
+    subject: subject && replaceSendMessageSubjectHandlebars(subject, payload),
     'h:Reply-To': replyTo,
   };
 
@@ -45,7 +46,7 @@ const getDataFromDeliveryConfig = (
 
   return {
     ...commonData,
-    html: replaceSendMessageHandlebars(rest.html, payload),
+    html: replaceSendMessageHandlebars(rest.html, payload, { escapeHtml: true }),
     text: rest.text && replaceSendMessageHandlebars(rest.text, payload),
   };
 };
@@ -55,10 +56,10 @@ const getDataFromCustomTemplate = (
   payload: SendMessagePayload
 ): Record<string, string | undefined> => {
   return {
-    subject: replaceSendMessageHandlebars(subject, payload),
+    subject: replaceSendMessageSubjectHandlebars(subject, payload),
     'h:Reply-To': replyTo && replaceSendMessageHandlebars(replyTo, payload),
     // Since html can render plain text, we always send the content as html
-    html: conditional(replaceSendMessageHandlebars(content, payload)),
+    html: conditional(replaceSendMessageHandlebars(content, payload, { escapeHtml: true })),
     // If contentType is text/plain, we will use text instead of html
     text: conditional(
       contentType === 'text/plain' && replaceSendMessageHandlebars(content, payload)

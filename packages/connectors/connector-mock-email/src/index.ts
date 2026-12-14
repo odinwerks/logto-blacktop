@@ -16,11 +16,12 @@ import {
   ConnectorType,
   mockConnectorFilePaths,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
 } from '@logto/connector-kit';
 
 import { defaultMetadata } from './constant.js';
-import { mockMailConfigGuard } from './types.js';
+import { ContextType, mockMailConfigGuard } from './types.js';
 
 const sendMessage =
   (getConfig: GetConnectorConfig, getI18nTemplate?: GetI18nEmailTemplate): SendMessageFunction =>
@@ -41,6 +42,8 @@ const sendMessage =
       )
     );
 
+    const contentType =
+      'type' in template ? template.type : (template.contentType ?? ContextType.Html);
     const filePath = mockConnectorFilePaths.Email;
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(
@@ -51,8 +54,10 @@ const sendMessage =
         type,
         payload,
         template,
-        subject: replaceSendMessageHandlebars(template.subject, payload),
-        content: replaceSendMessageHandlebars(template.content, payload),
+        subject: replaceSendMessageSubjectHandlebars(template.subject, payload),
+        content: replaceSendMessageHandlebars(template.content, payload, {
+          escapeHtml: contentType === ContextType.Html,
+        }),
       }) + '\n'
     );
 

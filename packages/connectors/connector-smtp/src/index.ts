@@ -15,6 +15,7 @@ import {
   validateConfig,
   ConnectorType,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
   getLocalizedPayload,
 } from '@logto/connector-kit';
@@ -31,6 +32,11 @@ const buildMailOptions = (
   payload: SendMessagePayload,
   to: string
 ): Mail.Options => {
+  const isHtml = template.contentType !== ContextType.Text;
+  const renderedContent = replaceSendMessageHandlebars(template.content, payload, {
+    escapeHtml: isHtml,
+  });
+
   return {
     to,
     replyTo:
@@ -41,11 +47,8 @@ const buildMailOptions = (
       'sendFrom' in template && template.sendFrom
         ? replaceSendMessageHandlebars(template.sendFrom, payload)
         : config.fromEmail,
-    subject: replaceSendMessageHandlebars(template.subject, payload),
-    [template.contentType === ContextType.Text ? 'text' : 'html']: replaceSendMessageHandlebars(
-      template.content,
-      payload
-    ),
+    subject: replaceSendMessageSubjectHandlebars(template.subject, payload),
+    [isHtml ? 'html' : 'text']: renderedContent,
     ...conditional(
       config.customHeaders &&
         Object.entries(config.customHeaders).length > 0 && {

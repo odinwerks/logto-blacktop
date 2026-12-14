@@ -7,6 +7,7 @@ import {
   type EmailTemplateDetails,
   parseSendFrom,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   type SendMessagePayload,
 } from '@logto/connector-kit';
 
@@ -31,10 +32,13 @@ export const makeEmailContent = (
 ): EmailContent => {
   return {
     Simple: {
-      Subject: { Data: replaceSendMessageHandlebars(template.subject, payload), Charset: 'utf8' },
+      Subject: {
+        Data: replaceSendMessageSubjectHandlebars(template.subject, payload),
+        Charset: 'utf8',
+      },
       Body: {
         Html: {
-          Data: replaceSendMessageHandlebars(template.content, payload),
+          Data: replaceSendMessageHandlebars(template.content, payload, { escapeHtml: true }),
         },
       },
     },

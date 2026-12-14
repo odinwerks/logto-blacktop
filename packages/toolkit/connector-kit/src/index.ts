@@ -2,6 +2,7 @@ import { type Json, type JsonObject } from '@withtyped/server';
 import ky, { HTTPError } from 'ky';
 import { type ZodType, type ZodTypeDef } from 'zod';
 
+import { stripHeaderControlChars } from './smtp-mailbox.js';
 import {
   ConnectorError,
   ConnectorErrorCodes,
@@ -60,6 +61,17 @@ export const mockConnectorFilePaths = Object.freeze({
   [ConnectorType.Email]: '/tmp/logto/mock_email_record.txt',
 });
 
+const htmlCharacterEscapes: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const escapeHtmlCharacters = (value: string): string =>
+  value.replaceAll(/[&<>"']/g, (character) => htmlCharacterEscapes[character] ?? character);
+
 /**
  * Replace all handlebars that match the keys in {@link SendMessagePayload} with the payload
  * values.
@@ -68,8 +80,12 @@ export const mockConnectorFilePaths = Object.freeze({
  * - If the payload contains the root property but does not contain the nested property,
  *  the handlebars will be replaced with an empty string.
  *
+ * - HTML metacharacters in payload values are escaped only when `escapeHtml` is enabled. Keep
+ *   this disabled for plaintext email bodies and SMS messages.
+ *
  * @param template The template to replace the handlebars with.
  * @param payload The payload to replace the handlebars with.
+ * @param options Whether to escape HTML metacharacters in substituted payload values.
  * @returns The replaced template.
  *
  * @example
@@ -95,7 +111,8 @@ export const mockConnectorFilePaths = Object.freeze({
  */
 export const replaceSendMessageHandlebars = (
   template: string,
-  payload: SendMessagePayload
+  payload: SendMessagePayload,
+  { escapeHtml = false }: { escapeHtml?: boolean } = {}
 ): string => {
   const regex = /{{\s*([\w.]+)\s*}}/g;
 
@@ -107,10 +124,19 @@ export const replaceSendMessageHandlebars = (
     }
 
     const value = getValue(payload, key);
+    const renderedValue = String(value ?? '');
 
-    return String(value ?? '');
+    return escapeHtml ? escapeHtmlCharacters(renderedValue) : renderedValue;
   });
 };
+
+/**
+ * Render an email subject and strip ASCII control characters that could inject SMTP headers.
+ */
+export const replaceSendMessageSubjectHandlebars = (
+  template: string,
+  payload: SendMessagePayload
+): string => stripHeaderControlChars(replaceSendMessageHandlebars(template, payload));
 
 export const getValue = (object: Record<string, unknown>, path: string): unknown | undefined => {
   return path.split('.').reduce<unknown | undefined>((current, part) => {

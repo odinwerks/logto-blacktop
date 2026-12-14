@@ -6,6 +6,7 @@ import {
   parseJson,
   parseJsonObject,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   validateConfig,
   getValue,
   getAccessTokenByRefreshToken,
@@ -122,6 +123,40 @@ describe('replaceSendMessageHandlebars', () => {
 
     expect(replaceSendMessageHandlebars(template, payload)).toEqual(
       'Your {{ application.name }} sign in verification code is 123456'
+    );
+  });
+
+  it('should keep HTML metacharacters unchanged for plaintext and SMS by default', () => {
+    const template = '{{message}}';
+    const payload = { message: `<img src="x" onerror="alert('x')"> & more` };
+
+    expect(replaceSendMessageHandlebars(template, payload)).toEqual(payload.message);
+  });
+
+  it('should escape HTML metacharacters in payload values for HTML bodies', () => {
+    const template = '<p>{{user.name}}</p>';
+    const payload = { user: { name: `<img src="x" onerror="alert('x')"> & more` } };
+
+    expect(replaceSendMessageHandlebars(template, payload, { escapeHtml: true })).toEqual(
+      '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>'
+    );
+  });
+
+  it('should preserve unknown handlebars when rendering HTML bodies', () => {
+    const template = '<p>{{missing}} {{user.name}}</p>';
+    const payload = { user: { name: '<b>Logto</b>' } };
+
+    expect(replaceSendMessageHandlebars(template, payload, { escapeHtml: true })).toEqual(
+      '<p>{{missing}} &lt;b&gt;Logto&lt;/b&gt;</p>'
+    );
+  });
+
+  it('should strip control characters from rendered email subjects', () => {
+    const template = 'Invitation from {{user.name}}';
+    const payload = { user: { name: 'Logto\r\nBcc: attacker@example.com\u0000' } };
+
+    expect(replaceSendMessageSubjectHandlebars(template, payload)).toEqual(
+      'Invitation from LogtoBcc: attacker@example.com'
     );
   });
 });

@@ -199,6 +199,55 @@ describe('Test SMTP connector with custom i18n templates', () => {
   });
 });
 
+describe('Test SMTP connector rendering security', () => {
+  it('should escape HTML payloads and strip subject control characters', async () => {
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation from {{user.name}}',
+      content: '<p>{{user.name}}</p>',
+      contentType: 'text/html',
+    } satisfies EmailTemplateDetails);
+    const name = `<img src="x" onerror="alert('x')"> & more\r\nBcc: attacker@example.com\u0000`;
+    const connector = await createConnector({ getConfig, getI18nEmailTemplate });
+
+    await connector.sendMessage({
+      to: 'bar',
+      type: TemplateType.SignIn,
+      payload: { user: { name } },
+    });
+
+    expect(sendMail).toHaveBeenCalledWith({
+      from: '<notice@test.smtp>',
+      subject:
+        'Invitation from <img src="x" onerror="alert(\'x\')"> & moreBcc: attacker@example.com',
+      html: '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more\r\nBcc: attacker@example.com\u0000</p>',
+      to: 'bar',
+    });
+  });
+
+  it('should keep plaintext payloads unescaped while sanitizing the subject', async () => {
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation from {{user.name}}',
+      content: '<p>{{user.name}}</p>',
+      contentType: 'text/plain',
+    } satisfies EmailTemplateDetails);
+    const name = '<b>Logto</b> & more\r\nBcc: attacker@example.com';
+    const connector = await createConnector({ getConfig, getI18nEmailTemplate });
+
+    await connector.sendMessage({
+      to: 'bar',
+      type: TemplateType.SignIn,
+      payload: { user: { name } },
+    });
+
+    expect(sendMail).toHaveBeenCalledWith({
+      from: '<notice@test.smtp>',
+      subject: 'Invitation from <b>Logto</b> & moreBcc: attacker@example.com',
+      text: `<p>${name}</p>`,
+      to: 'bar',
+    });
+  });
+});
+
 describe('Test SMTP connector with config.translations', () => {
   beforeEach(() => {
     // The prior suite leaves `getI18nEmailTemplate` returning a tenant override (which takes

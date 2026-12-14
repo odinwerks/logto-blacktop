@@ -252,6 +252,86 @@ describe('Maligun connector', () => {
     );
   });
 
+  it('should escape HTML payload values and strip subject control characters in default templates', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockReset();
+    getConfig.mockResolvedValue({
+      ...baseConfig,
+      deliveries: {
+        [TemplateType.Generic]: {
+          subject: 'Invitation {{user.name}}',
+          html: '<p>{{user.displayName}}</p>',
+        },
+      },
+    });
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      html: '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>',
+    });
+
+    await connector.sendMessage({
+      to: 'bar@example.com',
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
+  it('should escape HTML payload values and strip subject control characters in custom templates', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation {{user.name}}',
+      content: '<p>{{user.displayName}}</p>',
+      contentType: 'text/html',
+    } satisfies EmailTemplateDetails);
+    getConfig.mockResolvedValue({ ...baseConfig, deliveries: {} });
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      html: '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>',
+    });
+
+    await connector.sendMessage({
+      to: 'bar@example.com',
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
+  it('should keep the plaintext part unescaped while escaping the HTML part', async () => {
+    const maliciousName = `<img src="x" onerror="alert('x')"> & more`;
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation {{user.name}}',
+      content: '{{user.displayName}}',
+      contentType: 'text/plain',
+    } satisfies EmailTemplateDetails);
+    getConfig.mockResolvedValue({ ...baseConfig, deliveries: {} });
+    nockMessages({
+      subject: 'Invitation LogtoBcc: attacker@example.com',
+      html: '&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more',
+      text: maliciousName,
+    });
+
+    await connector.sendMessage({
+      to: 'bar@example.com',
+      type: TemplateType.Generic,
+      payload: {
+        user: {
+          name: 'Logto\r\nBcc: attacker@example.com\u0000',
+          displayName: maliciousName,
+        },
+      },
+    });
+  });
+
   it('should send email with custom i18n template', async () => {
     nockMessages({
       from: baseConfig.from,

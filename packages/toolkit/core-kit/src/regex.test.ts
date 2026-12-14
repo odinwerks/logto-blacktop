@@ -8,8 +8,9 @@ import {
   isValidCustomTenantId,
 } from './regex.js';
 
-/** The former quadratic pattern, kept to prove the replacement accepts exactly the same inputs. */
+/** The former quadratic pattern, kept to prove the replacement preserves all non-HTML inputs. */
 const legacyEmailRegEx = /^\S+@\S+\.\S+$/;
+const htmlMetacharacterRegEx = /[<>"']/;
 
 describe('emailRegEx', () => {
   it('should accept syntactically valid email addresses', () => {
@@ -27,26 +28,33 @@ describe('emailRegEx', () => {
   });
 
   it('should reject invalid email addresses', () => {
+    for (const email of ['a@b', 'a@.c', 'a@b.', '@b.c', 'a@', 'a b@c.d', 'a@b.c\n', '', ' a@b.c']) {
+      expect(emailRegEx.test(email), JSON.stringify(email)).toBe(false);
+    }
+  });
+
+  it('should reject HTML metacharacters in every part of the address', () => {
     for (const email of [
-      'a@b',
-      'a@.c',
-      'a@b.',
-      '@b.c',
-      'a@',
-      'a b@c.d',
-      'a@b.c\n',
-      '',
-      ' a@b.c',
+      '<img/src=x/onerror=alert(1)>@example.com',
+      'foo<bar@example.com',
+      'foo>bar@example.com',
+      'foo"bar@example.com',
+      "foo'bar@example.com",
+      'foo@exa"mple.com',
+      "foo@exa'mple.com",
+      'foo@example.c<om',
     ]) {
       expect(emailRegEx.test(email), JSON.stringify(email)).toBe(false);
     }
   });
 
-  it('should accept exactly the same strings as the legacy pattern', () => {
+  it('should preserve legacy behavior for strings without HTML metacharacters', () => {
     const alphabet = ['a', '@', '.', ' ', '-'];
 
     const check = (value: string) => {
-      expect(emailRegEx.test(value), JSON.stringify(value)).toBe(legacyEmailRegEx.test(value));
+      expect(emailRegEx.test(value), JSON.stringify(value)).toBe(
+        !htmlMetacharacterRegEx.test(value) && legacyEmailRegEx.test(value)
+      );
     };
 
     const walk = (prefix: string, depth: number) => {

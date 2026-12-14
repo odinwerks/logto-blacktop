@@ -16,6 +16,7 @@ import {
   validateConfig,
   parseJson,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
   getLocalizedPayload,
 } from '@logto/connector-kit';
@@ -89,8 +90,10 @@ const sendMessage =
           FromAlias: customTemplate?.sendFrom
             ? replaceSendMessageHandlebars(customTemplate.sendFrom, localizedPayload)
             : fromAlias,
-          Subject: replaceSendMessageHandlebars(template.subject, localizedPayload),
-          HtmlBody: replaceSendMessageHandlebars(template.content, localizedPayload),
+          Subject: replaceSendMessageSubjectHandlebars(template.subject, localizedPayload),
+          HtmlBody: replaceSendMessageHandlebars(template.content, localizedPayload, {
+            escapeHtml: true,
+          }),
         },
         accessKeySecret
       );

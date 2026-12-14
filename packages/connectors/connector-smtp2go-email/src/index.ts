@@ -16,6 +16,7 @@ import {
   validateConfig,
   ConnectorType,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
   formatMailbox,
   parseSendFrom,
@@ -32,8 +33,10 @@ const buildRequestFromDefaultTemplate = (
   template: Smtp2goEmailConfig['templates'][0],
   payload: SendMessagePayload
 ): Smtp2goEmailRequest => {
-  const subject = replaceSendMessageHandlebars(template.subject, payload);
-  const content = replaceSendMessageHandlebars(template.content, payload);
+  const subject = replaceSendMessageSubjectHandlebars(template.subject, payload);
+  const content = replaceSendMessageHandlebars(template.content, payload, {
+    escapeHtml: template.type === ContentType.Html,
+  });
 
   return {
     api_key: config.apiKey,
@@ -50,8 +53,10 @@ const buildRequestFromCustomTemplate = (
   { subject, content, sendFrom, replyTo, contentType = 'text/html' }: EmailTemplateDetails,
   payload: SendMessagePayload
 ): Smtp2goEmailRequest => {
-  const processedSubject = replaceSendMessageHandlebars(subject, payload);
-  const processedContent = replaceSendMessageHandlebars(content, payload);
+  const processedSubject = replaceSendMessageSubjectHandlebars(subject, payload);
+  const processedContent = replaceSendMessageHandlebars(content, payload, {
+    escapeHtml: contentType === 'text/html',
+  });
   const renderedSendFrom = sendFrom ? replaceSendMessageHandlebars(sendFrom, payload) : undefined;
   const { email: senderEmail, name: senderName } = renderedSendFrom
     ? parseSendFrom(renderedSendFrom, config.sender, config.senderName)

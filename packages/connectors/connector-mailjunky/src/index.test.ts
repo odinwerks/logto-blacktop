@@ -331,6 +331,57 @@ describe('MailJunky connector', () => {
     });
   });
 
+  it('should escape HTML payloads and strip subject control characters', async () => {
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation from {{user.name}}',
+      content: '<p>{{user.name}}</p>',
+      contentType: 'text/html',
+    });
+    const name = `<img src="x" onerror="alert('x')"> & more\r\nBcc: attacker@example.com\u0000`;
+    const escapedName =
+      '&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more\r\nBcc: attacker@example.com\u0000';
+
+    nockSend({
+      from: mockedGenericEmailParameters.from,
+      to: toEmail,
+      subject:
+        'Invitation from <img src="x" onerror="alert(\'x\')"> & moreBcc: attacker@example.com',
+      html: `<p>${escapedName}</p>`,
+    });
+
+    getConfig.mockResolvedValue(mockedConfig);
+
+    await connector.sendMessage({
+      to: toEmail,
+      type: TemplateType.Generic,
+      payload: { user: { name } },
+    });
+  });
+
+  it('should keep plaintext payloads unescaped while sanitizing the subject', async () => {
+    getI18nEmailTemplate.mockResolvedValue({
+      subject: 'Invitation from {{user.name}}',
+      content: '<p>{{user.name}}</p>',
+      contentType: 'text/plain',
+    });
+    const name = '<b>Logto</b> & more\r\nBcc: attacker@example.com';
+
+    nockSend({
+      from: mockedGenericEmailParameters.from,
+      to: toEmail,
+      subject: 'Invitation from <b>Logto</b> & moreBcc: attacker@example.com',
+      text: `<p>${name}</p>`,
+    });
+
+    getConfig.mockResolvedValue(mockedConfig);
+
+    await connector.sendMessage({
+      to: toEmail,
+      type: TemplateType.Generic,
+      payload: { user: { name } },
+    });
+  });
+
   it('should throw when MailJunky returns HTTP error', async () => {
     nock(apiOrigin).post('/api/v1/emails/send').reply(400, { message: 'bad request' });
 

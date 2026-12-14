@@ -16,6 +16,7 @@ import {
   validateConfig,
   ConnectorType,
   replaceSendMessageHandlebars,
+  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
   getLocalizedPayload,
 } from '@logto/connector-kit';
@@ -36,11 +37,13 @@ const buildParametersFromDefaultTemplate = (
       email: config.fromEmail,
       ...conditional(config.fromName && { name: config.fromName }),
     },
-    subject: replaceSendMessageHandlebars(template.subject, payload),
+    subject: replaceSendMessageSubjectHandlebars(template.subject, payload),
     content: [
       {
         type: template.type,
-        value: replaceSendMessageHandlebars(template.content, payload),
+        value: replaceSendMessageHandlebars(template.content, payload, {
+          escapeHtml: template.type === ContextType.Html,
+        }),
       },
     ],
   };
@@ -64,11 +67,13 @@ const buildParametersFromCustomTemplate = (
     ...conditional(
       replyTo && { reply_to: { email: replaceSendMessageHandlebars(replyTo, payload) } }
     ),
-    subject: replaceSendMessageHandlebars(subject, payload),
+    subject: replaceSendMessageSubjectHandlebars(subject, payload),
     content: [
       {
         type: contentType === 'text/html' ? ContextType.Html : ContextType.Text,
-        value: replaceSendMessageHandlebars(content, payload),
+        value: replaceSendMessageHandlebars(content, payload, {
+          escapeHtml: contentType === 'text/html',
+        }),
       },
     ],
   };

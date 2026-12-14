@@ -142,4 +142,32 @@ describe('sendMessage()', () => {
     expect(parameters).toEqual(expect.objectContaining({ ReplyToAddress: 'false' }));
     expect(parameters).not.toHaveProperty('ReplyAddress');
   });
+
+  it('should escape HTML payloads and strip subject control characters', async () => {
+    const connector = await createConnector({
+      getConfig,
+      getI18nEmailTemplate: vi.fn().mockResolvedValue({
+        subject: 'Invitation from {{user.name}}',
+        content: '<p>{{user.name}}</p>',
+        contentType: 'text/html',
+      }),
+    });
+    const name = `<img src="x" onerror="alert('x')"> & more\r\nBcc: attacker@example.com\u0000`;
+
+    await connector.sendMessage({
+      to: 'to@email.com',
+      type: TemplateType.Generic,
+      payload: { user: { name } },
+    });
+
+    expect(singleSendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Subject:
+          'Invitation from <img src="x" onerror="alert(\'x\')"> & moreBcc: attacker@example.com',
+        HtmlBody:
+          '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more\r\nBcc: attacker@example.com\u0000</p>',
+      }),
+      expect.anything()
+    );
+  });
 });
