@@ -30,7 +30,7 @@ COPY . .
 # make the build non-reproducible and let remote changes ship unreviewed.
 # The pinned commit carries the SSRF guard and is pushed to the submodule
 # remote (branch ubill-blacktop-extended), so a non-recursive build can fetch it.
-ARG ubill_connector_sha=a6d00d81b0289d6c0eec11e70018e00ec2a8a00c
+ARG ubill_connector_sha=7dbe277b66df012fa35cc0183ef01ffb397258b1
 RUN if [ ! -f packages/connectors/connector-ubill-sms/package.json ]; then \
       echo "Submodule 'packages/connectors/connector-ubill-sms' not in build context; fetching pinned revision"; \
       mkdir -p packages/connectors/connector-ubill-sms; \
