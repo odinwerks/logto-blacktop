@@ -1,3 +1,4 @@
+/* eslint-disable @silverhand/fp/no-let, @silverhand/fp/no-mutation, no-bitwise, unicorn/consistent-function-scoping, unicorn/numeric-separators-style */
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,7 +11,7 @@ import {
 
 /** The former quadratic pattern, kept to prove the replacement preserves all non-HTML inputs. */
 const legacyEmailRegEx = /^\S+@\S+\.\S+$/;
-const htmlMetacharacterRegEx = /[<>"']/;
+const htmlMetacharacterRegEx = /["<>]/;
 
 describe('emailRegEx', () => {
   it('should accept syntactically valid email addresses', () => {
@@ -22,6 +23,12 @@ describe('emailRegEx', () => {
       'a@.b.c',
       'a@b..c',
       'a@b.c,d@e.f',
+      "o'brien@example.com",
+      "'a@b.c",
+      "a'@b.c",
+      'first+tag@example.com',
+      "!#$%&'*+/=?^_`{|}~-@example.com",
+      `${'a'.repeat(64)}@example.com`,
     ]) {
       expect(emailRegEx.test(email), email).toBe(true);
     }
@@ -39,10 +46,22 @@ describe('emailRegEx', () => {
       'foo<bar@example.com',
       'foo>bar@example.com',
       'foo"bar@example.com',
-      "foo'bar@example.com",
+      '"foo"@example.com',
       'foo@exa"mple.com',
       "foo@exa'mple.com",
       'foo@example.c<om',
+    ]) {
+      expect(emailRegEx.test(email), JSON.stringify(email)).toBe(false);
+    }
+  });
+
+  it('should reject control characters and over-long addresses', () => {
+    for (const email of [
+      'a\u0000b@example.com',
+      'a\u007Fb@example.com',
+      'a@exa\u0001mple.com',
+      `${'a'.repeat(65)}@example.com`,
+      `a@${'b'.repeat(250)}.com`,
     ]) {
       expect(emailRegEx.test(email), JSON.stringify(email)).toBe(false);
     }
@@ -201,3 +220,5 @@ describe('Regular expressions should work as expected', () => {
     expect(isValidCustomTenantId('a'.repeat(37))).toBe(false);
   });
 });
+
+/* eslint-enable @silverhand/fp/no-let, @silverhand/fp/no-mutation, no-bitwise, unicorn/consistent-function-scoping, unicorn/numeric-separators-style */

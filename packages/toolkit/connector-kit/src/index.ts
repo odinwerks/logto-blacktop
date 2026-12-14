@@ -2,6 +2,7 @@ import { type Json, type JsonObject } from '@withtyped/server';
 import ky, { HTTPError } from 'ky';
 import { type ZodType, type ZodTypeDef } from 'zod';
 
+import { escapeHtmlCharacters, getHtmlContext } from './html-escape.js';
 import { stripHeaderControlChars } from './smtp-mailbox.js';
 import {
   ConnectorError,
@@ -61,17 +62,6 @@ export const mockConnectorFilePaths = Object.freeze({
   [ConnectorType.Email]: '/tmp/logto/mock_email_record.txt',
 });
 
-const htmlCharacterEscapes: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
-const escapeHtmlCharacters = (value: string): string =>
-  value.replaceAll(/[&<>"']/g, (character) => htmlCharacterEscapes[character] ?? character);
-
 /**
  * Replace all handlebars that match the keys in {@link SendMessagePayload} with the payload
  * values.
@@ -81,7 +71,10 @@ const escapeHtmlCharacters = (value: string): string =>
  *  the handlebars will be replaced with an empty string.
  *
  * - HTML metacharacters in payload values are escaped only when `escapeHtml` is enabled. Keep
- *   this disabled for plaintext email bodies and SMS messages.
+ *   this disabled for plaintext email bodies and SMS messages. Escaping is context-aware: values
+ *   in unquoted attributes also lose whitespace and `=`, values at the start of URL attributes
+ *   (`href`, `src`, ...) must use `http`, `https`, `mailto` or `tel` (else `#`), and values in
+ *   tag or attribute-name position are reduced to `[A-Za-z0-9_-]`.
  *
  * @param template The template to replace the handlebars with.
  * @param payload The payload to replace the handlebars with.
@@ -116,7 +109,7 @@ export const replaceSendMessageHandlebars = (
 ): string => {
   const regex = /{{\s*([\w.]+)\s*}}/g;
 
-  return template.replaceAll(regex, (handleBar, key: string) => {
+  return template.replaceAll(regex, (handleBar, key: string, offset: number) => {
     const baseKey = key.split('.')[0];
     // If the root variable does not exist in the payload, return the original key
     if (!(baseKey && baseKey in payload)) {
@@ -126,7 +119,9 @@ export const replaceSendMessageHandlebars = (
     const value = getValue(payload, key);
     const renderedValue = String(value ?? '');
 
-    return escapeHtml ? escapeHtmlCharacters(renderedValue) : renderedValue;
+    return escapeHtml
+      ? escapeHtmlCharacters(renderedValue, getHtmlContext(template, offset))
+      : renderedValue;
   });
 };
 

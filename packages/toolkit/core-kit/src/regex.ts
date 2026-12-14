@@ -1,6 +1,9 @@
 /**
  * Validates a full email address using the former `/^\S+@\S+\.\S+$/` shape, while rejecting HTML
- * metacharacters (`<`, `>`, `"`, and `'`) that must not be copied into HTML email templates.
+ * metacharacters (`<`, `>`, `"`) and control characters, which must not be copied into HTML email
+ * templates. An apostrophe is valid in the local part (RFC 5322 atext, e.g. `o'brien@example.com`)
+ * and is rejected only in the domain; the local part is capped at 64 characters and the whole
+ * address at 254. HTML renderers escape `'` on substitution.
  *
  * The pattern is written for linear-time matching: it anchors on the first `@` after the first
  * character and on the first `.` after the domain's first character, and each quantifier is
@@ -8,7 +11,8 @@
  * suffix and then backtracked one character at a time, so an anonymous 100 kB identifier blocked
  * the event loop for seconds (ReDoS).
  */
-export const emailRegEx = /^[^\s<>"'][^\s@<>"']*@[^\s<>"'][^\s.<>"']*\.[^\s<>"']+$/;
+export const emailRegEx =
+  /^(?![\s\S]{255})[^\s\p{Cc}<>"][^\s\p{Cc}@<>"]{0,63}@[^\s\p{Cc}<>"'][^\s\p{Cc}.<>"']*\.[^\s\p{Cc}<>"']+$/u;
 /** Validates full email address or email domain. */
 export const emailOrEmailDomainRegEx =
   /^(?:[^\s@]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+|@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)$(?![\s\S])/u;

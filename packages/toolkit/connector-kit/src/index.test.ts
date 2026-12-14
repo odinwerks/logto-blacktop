@@ -1,3 +1,4 @@
+/* eslint-disable no-script-url */
 import nock from 'nock';
 import { describe, it, expect, afterEach } from 'vitest';
 import { z } from 'zod';
@@ -56,6 +57,9 @@ describe('parseJsonObject', () => {
     expect(() => parseJsonObject(JSON.stringify('foo'))).toThrow();
   });
 });
+
+const render = (template: string, value: string) =>
+  replaceSendMessageHandlebars(template, { v: value }, { escapeHtml: true });
 
 describe('replaceSendMessageHandlebars', () => {
   it('should replace handlebars with payload', () => {
@@ -140,6 +144,67 @@ describe('replaceSendMessageHandlebars', () => {
     expect(replaceSendMessageHandlebars(template, payload, { escapeHtml: true })).toEqual(
       '<p>&lt;img src=&quot;x&quot; onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more</p>'
     );
+  });
+
+  it('should keep normal text values unchanged in HTML text nodes', () => {
+    const payload = { code: '123456', user: { name: 'Jane Doe' } };
+
+    expect(
+      replaceSendMessageHandlebars('<p>Hi {{user.name}}, code {{code}}</p>', payload, {
+        escapeHtml: true,
+      })
+    ).toEqual('<p>Hi Jane Doe, code 123456</p>');
+  });
+
+  it('should escape backticks in HTML text nodes', () => {
+    expect(
+      replaceSendMessageHandlebars('<p>{{v}}</p>', { v: 'a`b' }, { escapeHtml: true })
+    ).toEqual('<p>a&#96;b</p>');
+  });
+
+  it('should keep values inside quoted attributes from breaking out', () => {
+    const payload = { v: `x" onmouseover="alert(1)" '` };
+
+    expect(
+      replaceSendMessageHandlebars('<a title="{{v}}">t</a>', payload, { escapeHtml: true })
+    ).toEqual('<a title="x&quot; onmouseover=&quot;alert(1)&quot; &#39;">t</a>');
+    expect(
+      replaceSendMessageHandlebars("<a title='{{v}}'>t</a>", payload, { escapeHtml: true })
+    ).toEqual("<a title='x&quot; onmouseover=&quot;alert(1)&quot; &#39;'>t</a>");
+  });
+
+  it('should keep values inside unquoted attributes from adding attributes', () => {
+    const payload = { v: 'x onmouseover=alert(1) y' };
+    const result = replaceSendMessageHandlebars('<a title={{v}}>t</a>', payload, {
+      escapeHtml: true,
+    });
+
+    expect(result).toEqual('<a title=x&#32;onmouseover&#61;alert(1)&#32;y>t</a>');
+    expect(result).not.toMatch(/\sonmouseover/);
+  });
+
+  it('should only allow safe schemes at the start of URL attributes', () => {
+    expect(render('<a href="{{v}}">x</a>', 'javascript:alert(1)')).toEqual('<a href="#">x</a>');
+    expect(render('<a href="{{v}}">x</a>', ' JaVa\tScRiPt:alert(1)')).toEqual('<a href="#">x</a>');
+    expect(render('<a href={{v}}>x</a>', 'data:text/html,hi')).toEqual('<a href=#>x</a>');
+    expect(render('<img src="{{v}}">', 'vbscript:x')).toEqual('<img src="#">');
+    expect(render('<a href="{{v}}">x</a>', 'https://example.com/?a=1&b=2')).toEqual(
+      '<a href="https://example.com/?a=1&amp;b=2">x</a>'
+    );
+    expect(render('<a href="{{v}}">x</a>', 'mailto:a@b.c')).toEqual('<a href="mailto:a@b.c">x</a>');
+    expect(render('<a href="{{v}}">x</a>', 'tel:+123')).toEqual('<a href="tel:+123">x</a>');
+    expect(render('<a href="{{v}}">x</a>', '/relative/path')).toEqual(
+      '<a href="/relative/path">x</a>'
+    );
+    expect(render('<a href="https://x.test/?q={{v}}">x</a>', 'javascript:1')).toEqual(
+      '<a href="https://x.test/?q=javascript:1">x</a>'
+    );
+  });
+
+  it('should reduce values in tag or attribute-name position', () => {
+    expect(
+      replaceSendMessageHandlebars('<a {{v}}>t</a>', { v: 'x onclick=1' }, { escapeHtml: true })
+    ).toEqual('<a xonclick1>t</a>');
   });
 
   it('should preserve unknown handlebars when rendering HTML bodies', () => {
@@ -372,3 +437,5 @@ describe('getLocalizedPayload', () => {
     expect(translations).toEqual(originalTranslations);
   });
 });
+
+/* eslint-enable no-script-url */
