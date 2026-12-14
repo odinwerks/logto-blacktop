@@ -272,7 +272,7 @@ export default function PreviewTestModal({
                 <iframe
                   className={styles.previewIframe}
                   srcDoc={compiledHTML}
-                  sandbox="allow-same-origin"
+                  sandbox=""
                   title="Template Preview"
                 />
               </div>

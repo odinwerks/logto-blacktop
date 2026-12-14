@@ -39,17 +39,30 @@ const respondentSessionVerificationBaseResponseGuard = z.object({
   maxInactivitySeconds: z.number().int().min(60).max(120),
 });
 
-export const respondentSessionVerificationResponseGuard = z.discriminatedUnion('valid', [
+const respondentSessionVerificationSuccessResponseGuard =
   respondentSessionVerificationBaseResponseGuard.extend({
     valid: z.literal(true),
     sessionExpiresAt: z.string().datetime(),
     lastActiveAt: z.string().datetime(),
     inactivitySeconds: z.number().int().nonnegative(),
-  }),
-  respondentSessionVerificationBaseResponseGuard.extend({
-    valid: z.literal(false),
-    reason: z.literal('not_active'),
-  }),
+  });
+
+export const respondentSessionVerificationResponseGuard = z.union([
+  respondentSessionVerificationSuccessResponseGuard.strict(),
+  respondentSessionVerificationSuccessResponseGuard
+    .extend({
+      /** RFC 8176 Authentication Methods References from the persisted OIDC session. */
+      amr: z.string().min(1).max(64).array().max(16),
+      /** OIDC auth_time claim, in seconds since the Unix epoch. */
+      authTime: z.number().int().nonnegative().max(9_999_999_999),
+    })
+    .strict(),
+  respondentSessionVerificationBaseResponseGuard
+    .extend({
+      valid: z.literal(false),
+      reason: z.literal('not_active'),
+    })
+    .strict(),
 ]);
 
 export type RespondentSessionVerificationRequest = z.infer<
