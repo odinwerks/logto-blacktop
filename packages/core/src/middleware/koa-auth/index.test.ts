@@ -95,7 +95,7 @@ describe('koaAuth middleware', () => {
     try {
       await koaAuth(mockEnvSet, audience, { isManagementApi: true })(ctx, next);
       expect(ctx.auth.isManagementApi).toBe(enabled ? true : undefined);
-      expect(ctx.auth.scopes).toEqual(new Set(['all']));
+      expect(ctx.auth.scopes).toEqual(defaultScopes);
     } finally {
       stub.restore();
     }

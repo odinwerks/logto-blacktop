@@ -61,6 +61,9 @@ describe('filterAndParseMissingResourceScopes', () => {
     );
     const findApplicationById = jest.fn().mockResolvedValue({ isThirdParty: true });
     const findUserScopesForResourceIndicator = jest.fn().mockResolvedValue([globalOnlyScope]);
+    const findUserOrganizationScopes = jest
+      .fn()
+      .mockResolvedValue([orgScope, unconfiguredOrgScope]);
     const getUserResourceScopes = jest.fn().mockResolvedValue(orgRoleScopes);
     const findAllOrgScopes = jest.fn().mockResolvedValue([2, [orgScope, unconfiguredOrgScope]]);
     const scopesByName = new Map([
@@ -98,7 +101,7 @@ describe('filterAndParseMissingResourceScopes', () => {
       },
       undefined,
       {
-        users: { findUserScopesForResourceIndicator },
+        users: { findUserScopesForResourceIndicator, findUserOrganizationScopes },
         applications: {
           getApplicationUserConsentResourceScopes: jest
             .fn()
@@ -121,6 +124,7 @@ describe('filterAndParseMissingResourceScopes', () => {
       findResourceByIndicator,
       findApplicationById,
       findUserScopesForResourceIndicator,
+      findUserOrganizationScopes,
       getUserResourceScopes,
       findAllOrgScopes,
     };
@@ -190,7 +194,7 @@ describe('filterAndParseMissingResourceScopes', () => {
     });
 
     it.each([undefined, 'org_a'])(
-      'preserves ReservedResource.Organization short-circuit without querying resources (organizationId=%s)',
+      'resolves ReservedResource.Organization from user organization role assignments (organizationId=%s)',
       async (orgId) => {
         const mocks = setupTenant();
 
@@ -209,6 +213,7 @@ describe('filterAndParseMissingResourceScopes', () => {
         expect(result.map(({ scopes }) => scopes.map(({ name }) => name))).toEqual([
           [orgScope.name],
         ]);
+        expect(mocks.findUserOrganizationScopes).toHaveBeenCalledWith('alice', orgId);
         expect(mocks.findAllOrgScopes).toHaveBeenCalled();
         expect(mocks.getUserResourceScopes).not.toHaveBeenCalled();
         expect(mocks.findResourceByIndicator).not.toHaveBeenCalled();

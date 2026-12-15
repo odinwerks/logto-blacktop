@@ -251,10 +251,15 @@ describe('getResourceServerInfo token-route context isolation', () => {
   });
 
   it('keeps first-party application behavior unchanged on token and authorization routes', async () => {
-    const { tenant, findUserScopesForResourceIndicator, findAllOrgScopes, findConsent } =
-      createIsolatedTenant({
-        isThirdParty: false,
-      });
+    const {
+      tenant,
+      findUserScopesForResourceIndicator,
+      findUserOrganizationScopes,
+      findAllOrgScopes,
+      findConsent,
+    } = createIsolatedTenant({
+      isThirdParty: false,
+    });
     const provider = createProvider(tenant);
     const resolve = async (options: Omit<ContextOptions, 'clientId'>, target = indicator) =>
       resolveScope(provider, { clientId: firstPartyClientId, ...options }, target);
@@ -277,7 +282,8 @@ describe('getResourceServerInfo token-route context isolation', () => {
       true,
       organizationId
     );
-    expect(findAllOrgScopes).toHaveBeenCalledTimes(1);
+    expect(findUserOrganizationScopes).toHaveBeenCalledWith(accountId, undefined);
+    expect(findAllOrgScopes).not.toHaveBeenCalled();
     expect(findConsent).not.toHaveBeenCalled();
   });
 

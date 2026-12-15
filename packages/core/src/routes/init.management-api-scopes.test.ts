@@ -61,6 +61,7 @@ const mockM2mTokenWithScope = (scope: string) => {
       sub: 'm2m-app',
       client_id: 'm2m-app',
       scope,
+      exp: Math.floor(Date.now() / 1000) + 3600,
     },
   }));
 };

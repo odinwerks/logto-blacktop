@@ -276,6 +276,7 @@ export const filterAndParseMissingResourceScopes = async ({
                   indicator: resourceIndicator,
                   userId,
                   findFromOrganizations: false,
+                  organizationId,
                 });
 
           if (shouldTreatAsCimdClient(envSet, applicationId)) {

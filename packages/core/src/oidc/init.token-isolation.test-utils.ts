@@ -161,6 +161,7 @@ export const createIsolatedTenant = ({ isThirdParty }: { isThirdParty: boolean }
     async (_userId: string, _indicator: string, findFromOrganizations?: boolean) =>
       findFromOrganizations ? [personalScope, orgApiScope] : globalRoles
   );
+  const findUserOrganizationScopes = jest.fn().mockResolvedValue([orgScope]);
   const getUserResourceScopes = jest.fn(
     async (_userId: string, _indicator: string, orgId?: string | readonly string[]) => {
       if (orgId === undefined) {
@@ -210,7 +211,7 @@ export const createIsolatedTenant = ({ isThirdParty }: { isThirdParty: boolean }
     },
     undefined,
     {
-      users: { findUserScopesForResourceIndicator },
+      users: { findUserScopesForResourceIndicator, findUserOrganizationScopes },
       applications: {
         getApplicationUserConsentResourceScopes,
         getApplicationUserConsentOrganizationResourceScopes,
@@ -235,6 +236,7 @@ export const createIsolatedTenant = ({ isThirdParty }: { isThirdParty: boolean }
     findApplicationById,
     findAllOrgScopes,
     findUserScopesForResourceIndicator,
+    findUserOrganizationScopes,
     getUserResourceScopes,
     findOrganizationIds,
     findConsent,
