@@ -7,6 +7,7 @@ export const sensitiveDataMask = '******';
 const nullCharacter = String.fromCodePoint(0);
 const safeSensitiveDataKeys = new Set(['passwordverified', 'haspassword']);
 const exactSensitiveDataKeys = new Set(['authorization', 'xfunctionskey', 'token', 'backupcodes']);
+const backupCodeVerificationSubmitLogKey = /^Interaction\.[^.]+\.Verification\.BackupCode\.Submit$/;
 const sensitiveDataKeyFragments = [
   'secret',
   'password',
@@ -102,6 +103,35 @@ const sanitizeSensitiveData = (value: unknown): unknown => {
   return value;
 };
 
+const maskLogKeySensitiveFields = (
+  logKey: string,
+  payload: Record<string, unknown>
+): Record<string, unknown> => {
+  // The SAML POST binding logs the encoded signed assertion directly as `context`.
+  if (logKey === 'SamlApplication.Callback' && typeof payload.context === 'string') {
+    return { ...payload, context: sensitiveDataMask };
+  }
+
+  // Backup codes do not expire and stay unused if the attempt is blocked or rejected early.
+  if (
+    backupCodeVerificationSubmitLogKey.test(logKey) &&
+    isRecord(payload.payload) &&
+    payload.payload.code !== undefined
+  ) {
+    return { ...payload, payload: { ...payload.payload, code: sensitiveDataMask } };
+  }
+
+  // The IdP-initiated SSO session cookie ID is still unconsumed when this callback log is written.
+  if (
+    logKey === 'Interaction.SignIn.Verification.IdpInitiatedSso.Create' &&
+    payload.ssoSessionId !== undefined
+  ) {
+    return { ...payload, ssoSessionId: sensitiveDataMask };
+  }
+
+  return payload;
+};
+
 /**
  * MFA code log entries name the factor in the key, e.g.
  * `Interaction.SignIn.Verification.BackupCode.Submit` or
@@ -120,22 +150,24 @@ export const sanitizeLogContextPayload = ({
   result,
   ...payload
 }: LogContextPayload): LogContextPayload => {
-  const sanitizedRecord = sanitizeSensitiveDataRecord(payload);
-  const sanitizedKey = stripNullCharactersFromString(key);
-  const { payload: appendedPayload } = sanitizedRecord;
+  const logKey = stripNullCharactersFromString(key);
+  const masked = maskLogKeySensitiveFields(logKey, sanitizeSensitiveDataRecord(payload));
+  const { payload: appendedPayload } = masked;
 
-  if (
-    !isMfaCodeLogKey(sanitizedKey) ||
-    !isRecord(appendedPayload) ||
-    !('code' in appendedPayload)
-  ) {
-    return { ...sanitizedRecord, key: sanitizedKey, result };
+  // Fork hardening: mask any MFA code (TOTP or backup code) appended to the payload, not only the
+  // backup code submissions covered by `maskLogKeySensitiveFields`.
+  if (isMfaCodeLogKey(logKey) && isRecord(appendedPayload) && 'code' in appendedPayload) {
+    return {
+      ...masked,
+      payload: { ...appendedPayload, code: sensitiveDataMask },
+      key: logKey,
+      result,
+    };
   }
 
   return {
-    ...sanitizedRecord,
-    payload: { ...appendedPayload, code: sensitiveDataMask },
-    key: sanitizedKey,
+    ...masked,
+    key: logKey,
     result,
   };
 };

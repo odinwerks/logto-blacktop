@@ -10,6 +10,7 @@ export const officialWebsiteLink = 'https://logto.io';
 export const trustAndSecurityLink = `${officialWebsiteLink}/trust-and-security`;
 export const pricingLink = `${officialWebsiteLink}/pricing`;
 export const selfHostedPlansLink = `${officialWebsiteLink}/self-hosted-plans`;
+export const selfHostedTermsLink = `${officialWebsiteLink}/terms/self-hosted`;
 export const logtoCloudConsoleLink = 'https://cloud.logto.io';
 export const officialWebsiteContactPageLink = `${officialWebsiteLink}/contact`;
 export const buildOfficialWebsiteContactPageUrl = (source: string) => {
@@ -98,6 +99,8 @@ export const logtoCloudDevTenantDataRetention = '/logto-cloud/dev-tenant-data-re
 export const customDomain = '/logto-cloud/custom-domain#use-custom-domain';
 export const customDomainFeatureLink = '/logto-cloud/custom-domain';
 export const retrieveTokenStorage = '/secret-vault/federated-token-set#token-retrieval';
+export const retrieveProviderTokensFromBackend =
+  '/secret-vault/retrieve-provider-tokens-from-backend';
 
 export const addOnPricingExplanationLink = 'https://docs.logto.io/logto-cloud/billing-and-pricing';
 export const logtoCloudConsoleUrl = 'https://cloud.logto.io';

@@ -16,6 +16,7 @@
  * the interaction without a prompt, and a request that cannot be reached at all fails with
  * `unmet_authentication_requirements` rather than issuing a weaker token.
  */
+import { UserScope } from '@logto/core-kit';
 import {
   AuthenticationContextMode,
   acrSatisfies,
@@ -26,7 +27,57 @@ import {
 import { assert, conditional } from '@silverhand/essentials';
 import { errors, interactionPolicy, type KoaContextWithOIDC } from 'oidc-provider';
 
-const { Check, base } = interactionPolicy;
+import { EnvSet } from '#src/env-set/index.js';
+import {
+  computeOrganizationConsentScopes,
+  getEnabledOrganizationConsentConfig,
+  getRequestedResourceIndicators,
+  getValidRequestedOrganizationScopes,
+  parseRequestedScopes,
+} from '#src/routes/interaction/consent/organization-consent-scopes.js';
+import type Libraries from '#src/tenants/Libraries.js';
+import type Queries from '#src/tenants/Queries.js';
+
+import { shouldTreatAsCimdClient } from './cimd/index.js';
+import { getHealableLegacyRejectedResourceScopes } from './legacy-grant-rejection.js';
+import { isThirdPartyApplication } from './resource.js';
+import { readOptionalQueryString } from './utils.js';
+
+const { Check, Prompt, base } = interactionPolicy;
+
+/**
+ * Single-session OIDC `prompt=select_account` prompt name.
+ *
+ * Logto maintains a single active session per browser (not concurrent multi-account sessions):
+ * when an active session exists, the user can confirm continuing with that account (preserving
+ * the original `auth_time`) or choose `'another'` to start a fresh sign-in that signs out and
+ * replaces the current session if a different account authenticates.
+ */
+export const selectAccountPrompt = 'select_account';
+
+export const isAccountSelectionPending = ({ oidc }: KoaContextWithOIDC) =>
+  Boolean(oidc.session?.accountId) &&
+  !oidc.result?.login &&
+  !oidc.params?.one_time_token &&
+  oidc.promptPending(selectAccountPrompt);
+
+export const isFreshAccountSignInPending = ({ oidc }: KoaContextWithOIDC) =>
+  !oidc.result?.login && oidc.result?.[selectAccountPrompt] === 'another';
+
+/**
+ * Route an active-session `one_time_token` request carrying `prompt=select_account` through the
+ * `consent` prompt so `koaConsentGuard` can enforce `/switch-account` confirmation when
+ * `login_hint` differs from the signed-in user (instead of jumping straight to `login`).
+ */
+export const isOneTimeTokenConsentPending = ({ oidc }: KoaContextWithOIDC) =>
+  Boolean(oidc.session?.accountId) &&
+  !oidc.result?.login &&
+  !oidc.result?.consent &&
+  Boolean(oidc.params?.one_time_token) &&
+  oidc.promptPending(selectAccountPrompt);
+
+const hasSessionForStepUp = (ctx: KoaContextWithOIDC) =>
+  Boolean(ctx.oidc.session?.accountId) && !isFreshAccountSignInPending(ctx);
 
 /** The login prompt reason written when an authenticated session does not satisfy the request. */
 export const acrUnmetReason = 'acr_unmet';
@@ -150,7 +201,6 @@ const buildAcrUnmetCheck = () =>
     'requested authentication context could not be obtained',
     'unmet_authentication_requirements',
     (ctx) => {
-      const { oidc } = ctx;
       const requestedAcrValues = getRequestedAcrValues(ctx);
 
       if (!requestedAcrValues) {
@@ -163,7 +213,7 @@ const buildAcrUnmetCheck = () =>
         );
       }
 
-      if (!oidc.session?.accountId) {
+      if (!hasSessionForStepUp(ctx)) {
         return Check.NO_NEED_TO_PROMPT;
       }
 
@@ -214,22 +264,190 @@ const buildAcrUnmetCheck = () =>
     }
   );
 
+/** The tenant dependencies the organization consent checks read. */
+type InteractionPolicyDependencies = {
+  envSet: EnvSet;
+  queries: Queries;
+  libraries: Libraries;
+};
+
+/** The consent prompt reason when the bound organization has not approved the request. */
+export const organizationConsentRequiredReason = 'organization_consent_required';
+
+/** The consent prompt reason when the Grant rejected requested scopes before incremental consent. */
+export const legacyRejectedScopesReason = 'legacy_rejected_scopes';
+
 /**
- * Build the interaction policy: the provider's default policy with the `acr_values` / `max_age`
- * check registered first in the login prompt.
+ * Whether the request comes from a signed-in user of a registered third-party application, the
+ * only clients with persisted organization consent.
+ */
+const isRegisteredThirdPartyConsent = async (
+  { oidc: { session, client } }: KoaContextWithOIDC,
+  { envSet, queries }: InteractionPolicyDependencies
+): Promise<boolean> =>
+  // DEV: Incremental organization consent
+  EnvSet.values.isDevFeaturesEnabled &&
+  Boolean(session?.accountId) &&
+  client !== undefined &&
+  !shouldTreatAsCimdClient(envSet, client.clientId) &&
+  isThirdPartyApplication(queries, client.clientId);
+
+/**
+ * The per-organization consent check.
+ *
+ * `oidc-provider`'s Grant has no organization dimension, so once it holds the requested scopes the
+ * native checks pass for any `organization_id`. This check asks for consent when the bound
+ * organization has no consent row for the application and user, or when the request carries
+ * valid organization-level scopes the row has not approved yet.
+ *
+ * It reads only `application_user_consent_organizations`, never the membership table, so a
+ * non-member and an unconnected member both get `consent_required` under `prompt=none`. An
+ * `organization_id` without `UserScope.Organizations` only brands the sign-in and is ignored.
+ * Consent submission persists the same valid scopes this check computes, so the resumed pass
+ * finds them approved and never loops.
+ */
+const buildOrganizationConsentCheck = (dependencies: InteractionPolicyDependencies) =>
+  new Check(
+    organizationConsentRequiredReason,
+    'the organization has not consented to the requested scopes',
+    'consent_required',
+    async (ctx) => {
+      const { session, client, params } = ctx.oidc;
+      const organizationId = readOptionalQueryString(params?.organization_id);
+      const requestedScopes = parseRequestedScopes(params?.scope);
+
+      if (
+        !organizationId ||
+        !requestedScopes.includes(UserScope.Organizations) ||
+        !session?.accountId ||
+        !client ||
+        !(await isRegisteredThirdPartyConsent(ctx, dependencies))
+      ) {
+        return Check.NO_NEED_TO_PROMPT;
+      }
+
+      const { queries, libraries } = dependencies;
+      const consentRow = await queries.applications.userConsentOrganizations.findConsent(
+        client.clientId,
+        session.accountId,
+        organizationId
+      );
+
+      if (!consentRow) {
+        return Check.REQUEST_PROMPT;
+      }
+
+      const enabledConfig = await getEnabledOrganizationConsentConfig(libraries, client.clientId);
+      const { missingResourceScopes } = computeOrganizationConsentScopes({
+        enabledConfig,
+        requestedOrgConfig: getValidRequestedOrganizationScopes({
+          enabledConfig,
+          requestedScopes,
+          requestedResourceIndicators: getRequestedResourceIndicators(params?.resource),
+        }),
+        consentRow,
+      });
+
+      return missingResourceScopes.length > 0 ? Check.REQUEST_PROMPT : Check.NO_NEED_TO_PROMPT;
+    }
+  );
+
+/**
+ * Temporary check that reopens consent for scopes a pre-launch consent wrote into `Grant.rejected`
+ * (see `legacy-grant-rejection.ts`). The provider treats rejected scopes as decided, so without
+ * this check they never prompt again.
+ *
+ * Only rejected scopes the request asks for and the resource server still offers count, so a
+ * scope the application disabled cannot loop. The pass right after a consent submission is
+ * skipped: that submission already cleared what it confirmed, and the next authorization request
+ * checks again.
+ */
+const buildLegacyRejectedScopesCheck = (dependencies: InteractionPolicyDependencies) =>
+  new Check(
+    legacyRejectedScopesReason,
+    'previously rejected scopes were requested again',
+    'consent_required',
+    async (ctx) => {
+      const { oidc } = ctx;
+
+      if (!oidc.entities.Grant?.rejected?.resources || oidc.result?.consent) {
+        return Check.NO_NEED_TO_PROMPT;
+      }
+
+      const healableScopes = getHealableLegacyRejectedResourceScopes(
+        oidc.entities.Grant,
+        oidc.requestParamScopes,
+        oidc.resourceServers ?? {}
+      );
+
+      return Object.keys(healableScopes).length > 0 &&
+        (await isRegisteredThirdPartyConsent(ctx, dependencies))
+        ? Check.REQUEST_PROMPT
+        : Check.NO_NEED_TO_PROMPT;
+    }
+  );
+
+/**
+ * Build the interaction policy: the provider's default policy with:
+ * - the `select_account` prompt registered before `login` for single-session account selection
+ *   (paired with `sign_in_with_another_account` on `login` when the user chooses another account,
+ *   and `one_time_token_consent` on `consent` so active-session one-time token links go through
+ *   `koaConsentGuard` / `/switch-account` confirmation);
+ * - the `acr_values` / `max_age` check registered first in the login prompt.
  *
  * The login prompt details always carry the requested values when the request has supported
  * `acr_values`, so a sign-in without a session (where the `no_session` check applies and the
  * check above stays silent) can treat the requested list as one more completion requirement. When
  * the check requests a step-up, its own details replace this entry with the full step-up context.
+ *
+ * With `dependencies`, the consent prompt also runs the incremental organization consent checks
+ * after the provider's own, so `prompt=none` keeps reporting the native reason first.
  */
-export const buildInteractionPolicy = (): interactionPolicy.DefaultPolicy => {
+export const buildInteractionPolicy = (
+  dependencies?: InteractionPolicyDependencies
+): interactionPolicy.DefaultPolicy => {
   const policy = base();
   const loginPrompt = policy.get('login');
+  const consentPrompt = policy.get('consent');
 
   assert(loginPrompt, new TypeError('The default interaction policy has no login prompt'));
+  assert(consentPrompt, new TypeError('The default interaction policy has no consent prompt'));
 
   loginPrompt.checks.add(buildAcrUnmetCheck(), 0);
+
+  // Single-session account selection for interactive OIDC sign-in (`prompt=select_account`).
+  const selectAccount = new Prompt({ name: selectAccountPrompt, requestable: true });
+  selectAccount.checks.remove(`${selectAccountPrompt}_prompt`);
+  selectAccount.checks.add(
+    new Check(
+      'select_account_prompt',
+      'The end-user must choose an account',
+      'account_selection_required',
+      isAccountSelectionPending
+    )
+  );
+  policy.add(selectAccount, 0);
+  loginPrompt.checks.add(
+    new Check(
+      'sign_in_with_another_account',
+      'The end-user chose to sign in with another account',
+      'login_required',
+      isFreshAccountSignInPending
+    )
+  );
+  consentPrompt.checks.add(
+    new Check(
+      'one_time_token_consent',
+      'One-time token requires consent guard evaluation',
+      'consent_required',
+      isOneTimeTokenConsentPending
+    )
+  );
+
+  if (dependencies) {
+    consentPrompt.checks.add(buildOrganizationConsentCheck(dependencies));
+    consentPrompt.checks.add(buildLegacyRejectedScopesCheck(dependencies));
+  }
 
   const { details: baseDetails } = loginPrompt;
 

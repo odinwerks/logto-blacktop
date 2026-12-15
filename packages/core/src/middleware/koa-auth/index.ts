@@ -11,6 +11,7 @@ import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import assertThat from '#src/utils/assert-that.js';
 import { devConsole } from '#src/utils/console.js';
+import { isFineGrainedManagementApiScope } from '#src/utils/resource.js';
 
 import { type WithAuthContext, type TokenInfo } from './types.js';
 import { extractBearerTokenFromHeaders, getAdminTenantTokenValidationSet } from './utils.js';
@@ -18,9 +19,31 @@ import { extractBearerTokenFromHeaders, getAdminTenantTokenValidationSet } from 
 export * from './types.js';
 export * from './constants.js';
 
+const oauthScopeTokenPattern = /^[\u0021\u0023-\u005B\u005D-\u007E]+$/u;
+
+/**
+ * RFC 6749 scope tokens only. ASCII spaces separate tokens; runs of spaces are tolerated so
+ * upstream-issued scope claims are accepted, while tabs/control characters and other characters
+ * outside the scope-token syntax are rejected before the scopes are trusted.
+ */
 const oauthScopeGuard = z
   .string()
-  .regex(/^(?:[\u0021\u0023-\u005B\u005D-\u007E]+(?: [\u0021\u0023-\u005B\u005D-\u007E]+)*)?$/u);
+  .refine((scope) =>
+    scope
+      .split(' ')
+      .filter(Boolean)
+      .every((token) => oauthScopeTokenPattern.test(token))
+  );
+
+const isAdmittedScopedManagementApiToken = (
+  envSet: EnvSet,
+  { iss, sub, clientId, scopes }: Pick<TokenInfo, 'iss' | 'sub' | 'clientId' | 'scopes'>
+): boolean =>
+  envSet.tenantId !== adminTenantId &&
+  iss === envSet.oidc.issuer &&
+  typeof clientId === 'string' &&
+  clientId === sub &&
+  scopes.some((scope) => isFineGrainedManagementApiScope(scope));
 
 export const verifyBearerTokenFromRequest = async (
   envSet: EnvSet,
@@ -61,7 +84,7 @@ export const verifyBearerTokenFromRequest = async (
   try {
     const [keys, issuer] = await getKeysAndIssuer();
     const {
-      payload: { sub, client_id: clientId, scope = '', exp },
+      payload: { iss, sub, client_id: clientId, organization_id: organizationId, scope = '', exp },
     } = await jwtVerify(
       extractBearerTokenFromHeaders(request.headers),
       createLocalJWKSet({ keys }),
@@ -78,8 +101,9 @@ export const verifyBearerTokenFromRequest = async (
     );
 
     const parsedScope = oauthScopeGuard.parse(scope);
+    const scopes = parsedScope ? parsedScope.split(' ').filter(Boolean) : [];
 
-    return { sub, clientId, scopes: parsedScope ? parsedScope.split(' ') : [] };
+    return { iss, sub, clientId, organizationId, scopes };
   } catch (error: unknown) {
     if (error instanceof RequestError) {
       throw error;
@@ -104,23 +128,49 @@ export const isKoaAuthMiddleware = <Type extends IMiddleware>(function_: Type) =
 
 export function koaManagementApiAuth<StateT, ContextT extends IRouterParamContext, ResponseBodyT>(
   envSet: EnvSet,
-  audience: string
+  audience: string,
+  { isManagementApi = false }: { isManagementApi?: boolean } = {}
 ): MiddlewareType<StateT, WithAuthContext<ContextT>, ResponseBodyT> {
   const authMiddleware: MiddlewareType<StateT, WithAuthContext<ContextT>, ResponseBodyT> = async (
     ctx,
     next
   ) => {
-    const { sub, clientId, scopes } = await verifyBearerTokenFromRequest(
+    const { iss, sub, clientId, organizationId, scopes } = await verifyBearerTokenFromRequest(
       envSet,
       ctx.request,
       audience
     );
+
+    const hasOrganizationId = typeof organizationId === 'string' && organizationId.length > 0;
+
+    assertThat(
+      !isManagementApi || !hasOrganizationId,
+      new RequestError({ code: 'auth.forbidden', status: 403 })
+    );
+
+    // Fine-grained Management API access: admit tenant-local M2M tokens carrying recognized
+    // built-in Management API scopes when dev features are enabled on a non-admin tenant.
+    const isFineGrainedManagementApiEnabled = isManagementApi && EnvSet.values.isDevFeaturesEnabled;
+
+    // `koaManagementApiAuth` is also called directly by the fork's respondent-verification router
+    // with per-route `requireManagementScopes` checks; only enforce the built-in admission policy
+    // when this middleware is used as the Management API router authenticator.
+    if (isManagementApi) {
+      assertThat(
+        scopes.includes(PredefinedScope.All) ||
+          (isFineGrainedManagementApiEnabled &&
+            isAdmittedScopedManagementApiToken(envSet, { iss, sub, clientId, scopes })),
+        new RequestError({ code: 'auth.forbidden', status: 403 })
+      );
+    }
 
     ctx.auth = {
       type: sub === clientId ? 'app' : 'user',
       id: sub,
       ...conditional(typeof clientId === 'string' && { clientId }),
       scopes: new Set(scopes),
+      // Fine-grained Management API access is enabled only on the Management API router.
+      ...(isFineGrainedManagementApiEnabled && { isManagementApi: true }),
     };
 
     return next();
@@ -131,23 +181,27 @@ export function koaManagementApiAuth<StateT, ContextT extends IRouterParamContex
 
 export default function koaAuth<StateT, ContextT extends IRouterParamContext, ResponseBodyT>(
   envSet: EnvSet,
-  audience: string
+  audience: string,
+  { isManagementApi = false }: { isManagementApi?: boolean } = {}
 ): MiddlewareType<StateT, WithAuthContext<ContextT>, ResponseBodyT> {
   const authMiddleware: MiddlewareType<StateT, WithAuthContext<ContextT>, ResponseBodyT> = async (
     ctx,
     next
   ) => {
-    return koaManagementApiAuth<StateT, ContextT, ResponseBodyT>(envSet, audience)(
-      ctx,
-      async () => {
+    return koaManagementApiAuth<StateT, ContextT, ResponseBodyT>(envSet, audience, {
+      isManagementApi,
+    })(ctx, async () => {
+      // Fine-grained Management API tokens are admitted by `koaManagementApiAuth` when
+      // `isManagementApi` is set; every other `koaAuth` route still requires the `all` scope.
+      if (!isManagementApi) {
         assertThat(
           ctx.auth.scopes.has(PredefinedScope.All),
           new RequestError({ code: 'auth.forbidden', status: 403 })
         );
-
-        return next();
       }
-    );
+
+      return next();
+    });
   };
 
   return authMiddleware;

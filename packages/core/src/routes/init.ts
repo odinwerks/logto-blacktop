@@ -6,6 +6,7 @@ import { EnvSet } from '#src/env-set/index.js';
 import koaAuditLog from '#src/middleware/koa-audit-log.js';
 import koaBodyEtag from '#src/middleware/koa-body-etag.js';
 import { koaManagementApiHooks } from '#src/middleware/koa-management-api-hooks.js';
+import { registerManagementApiPolicyEnforcer } from '#src/middleware/koa-management-api-permission.js';
 import koaReadOnlyAccess from '#src/middleware/koa-read-only-access.js';
 import koaTenantGuard from '#src/middleware/koa-tenant-guard.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
@@ -60,7 +61,7 @@ import verificationCodeRoutes from './verification-code.js';
 import wellKnownRoutes from './well-known/index.js';
 import wellKnownOpenApiRoutes from './well-known/well-known.openapi.js';
 
-const createRouters = (tenant: TenantContext) => {
+export const createRouters = (tenant: TenantContext) => {
   /**
    * Legacy `/api/interaction` endpoints are retired. The sign-in experience still calls
    * `GET`/`POST /api/interaction/consent`, so only the consent routes stay mounted; every other
@@ -75,7 +76,10 @@ const createRouters = (tenant: TenantContext) => {
   experienceApiRoutes(experienceRouter, tenant);
 
   const managementRouter: ManagementApiRouter = new Router();
-  managementRouter.use(koaAuth(tenant.envSet, getManagementApiResourceIndicator(tenant.id)));
+  managementRouter.use(
+    koaAuth(tenant.envSet, getManagementApiResourceIndicator(tenant.id), { isManagementApi: true })
+  );
+  registerManagementApiPolicyEnforcer(managementRouter);
   managementRouter.use(koaReadOnlyAccess());
   managementRouter.use(koaTenantGuard(tenant.id, tenant.queries));
   managementRouter.use(koaManagementApiHooks(tenant.libraries.hooks));

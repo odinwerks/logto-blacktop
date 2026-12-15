@@ -11,6 +11,7 @@ const description = {
   privacy_policy: 'Політикою конфіденційності',
   create_account: 'Створити обліковий запис',
   switch_account: 'Змінити обліковий запис',
+  select_account: 'Виберіть обліковий запис',
   or: 'або',
   and: 'та',
   enter_passcode: 'Код підтвердження було надіслано на {{address}} {{target}}',
@@ -137,6 +138,8 @@ const description = {
   switch_account_title: 'Ви ввійшли як {{account}}',
   switch_account_description:
     'Щоб продовжити, ви будете вийдені з поточного облікового запису та автоматично переключені на новий.',
+  select_account_description:
+    'Після входу в інший обліковий запис ви автоматично вийдете з поточного.',
   continue_to_app_title: 'Повернутися до застосунку',
   continue_to_app_description: 'Продовжте, щоб повернутися до застосунку.',
   about_yourself: 'Розкажіть про себе',
@@ -152,6 +155,13 @@ const description = {
     verification_code_description: 'Надіслати на {{target}}',
   },
   select_wallet: 'Виберіть гаманець',
+  consented: 'Згоду надано',
+  consent_required: 'Потрібна згода',
+  new_permissions_requested: 'Нові запитані дозволи',
+  already_approved_permissions: 'Вже схвалені дозволи',
+  search_organizations: 'Пошук організацій',
+  select_an_organization: 'Виберіть організацію',
+  no_organizations_found: 'Організацій не знайдено',
 };
 
 export default Object.freeze(description);

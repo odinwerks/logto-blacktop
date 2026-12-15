@@ -11,6 +11,7 @@ const description = {
   privacy_policy: 'นโยบายความเป็นส่วนตัว',
   create_account: 'สร้างบัญชี',
   switch_account: 'สลับบัญชี',
+  select_account: 'เลือกบัญชี',
   or: 'หรือ',
   and: 'และ',
   enter_passcode: 'รหัสยืนยันได้ถูกส่งไปยัง {{address}} {{target}} แล้ว',
@@ -132,6 +133,8 @@ const description = {
   switch_account_title: 'คุณกำลังเข้าสู่ระบบในชื่อ {{account}}',
   switch_account_description:
     'ในการดำเนินการต่อ คุณจะออกจากบัญชีปัจจุบัน และสลับไปยังบัญชีใหม่โดยอัตโนมัติ',
+  select_account_description:
+    'เมื่อคุณเข้าสู่ระบบด้วยบัญชีอื่น ระบบจะลงชื่อออกจากบัญชีนี้โดยอัตโนมัติ',
   continue_to_app_title: 'กลับไปยังแอป',
   continue_to_app_description: 'ดำเนินการต่อเพื่อกลับไปยังแอป',
   about_yourself: 'บอกเราเกี่ยวกับตัวคุณ',
@@ -147,6 +150,13 @@ const description = {
     verification_code_description: 'ส่งไปที่ {{target}}',
   },
   select_wallet: 'เลือกกระเป๋าเงิน',
+  consented: 'ให้ความยินยอมแล้ว',
+  consent_required: 'ต้องให้ความยินยอม',
+  new_permissions_requested: 'สิทธิ์ใหม่ที่ร้องขอ',
+  already_approved_permissions: 'สิทธิ์ที่อนุมัติแล้ว',
+  search_organizations: 'ค้นหาองค์กร',
+  select_an_organization: 'เลือกองค์กร',
+  no_organizations_found: 'ไม่พบองค์กร',
 };
 
 export default Object.freeze(description);

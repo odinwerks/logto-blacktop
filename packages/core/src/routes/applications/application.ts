@@ -8,6 +8,7 @@ import {
   defaultApplicationSecretName,
   hasSecrets,
   InternalRole,
+  ManagementApiScope,
   ProductEvent,
   isBuiltInApplicationId,
   applicationResponseGuard,
@@ -18,6 +19,7 @@ import { boolean, object, string, z } from 'zod';
 
 import RequestError from '#src/errors/RequestError/index.js';
 import koaGuard from '#src/middleware/koa-guard.js';
+import koaManagementApiPermission from '#src/middleware/koa-management-api-permission.js';
 import koaPagination from '#src/middleware/koa-pagination.js';
 import { buildOidcClientMetadata } from '#src/oidc/utils.js';
 import assertThat from '#src/utils/assert-that.js';
@@ -31,6 +33,7 @@ import applicationAccessControlRoutes from './application-access-control.js';
 import applicationCustomDataRoutes from './application-custom-data.js';
 import applicationOrganizationRoutes from './application-organization.js';
 import applicationProtectedAppMetadataRoutes from './application-protected-app-metadata.js';
+import applicationProviderTokenGrantRoutes from './application-provider-token-grant.js';
 import { omitInternalApplicationSecret } from './application-response.js';
 import applicationRoleRoutes from './application-role.js';
 import applicationSecretRoutes, { generateInternalSecret } from './application-secret.js';
@@ -101,6 +104,7 @@ export default function applicationRoutes<T extends ManagementApiRouter>(
 
   router.get(
     '/applications',
+    koaManagementApiPermission(ManagementApiScope.ReadApplications),
     koaPagination({ isOptional: true }),
     koaGuard({
       query: object({
@@ -290,6 +294,7 @@ export default function applicationRoutes<T extends ManagementApiRouter>(
 
   router.get(
     '/applications/:id',
+    koaManagementApiPermission(ManagementApiScope.ReadApplications),
     koaGuard({
       params: object({ id: string().min(1) }),
       response: applicationResponseGuard.extend({ isAdmin: z.boolean() }),
@@ -503,6 +508,7 @@ export default function applicationRoutes<T extends ManagementApiRouter>(
   applicationCustomDataRoutes(router, tenant);
 
   applicationAccessControlRoutes(router, tenant);
+  applicationProviderTokenGrantRoutes(router, tenant);
   applicationRoleRoutes(router, tenant);
   applicationProtectedAppMetadataRoutes(router, tenant);
   applicationOrganizationRoutes(router, tenant);

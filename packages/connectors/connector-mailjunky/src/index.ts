@@ -1,4 +1,4 @@
-import { assert, trySafe } from '@silverhand/essentials';
+import { assert, conditional, trySafe } from '@silverhand/essentials';
 import got, { HTTPError } from 'got';
 
 import type {
@@ -8,7 +8,6 @@ import type {
   GetI18nEmailTemplate,
   EmailTemplateDetails,
   SendMessageFunction,
-  SendMessagePayload,
 } from '@logto/connector-kit';
 import {
   ConnectorError,
@@ -17,9 +16,8 @@ import {
   formatMailbox,
   getConfigTemplateByType,
   parseSendFrom,
-  replaceSendMessageHandlebars,
-  replaceSendMessageSubjectHandlebars,
   getLocalizedPayload,
+  renderEmailTemplate,
   validateConfig,
 } from '@logto/connector-kit';
 import { convert as htmlToText } from 'html-to-text';
@@ -52,34 +50,32 @@ type BuildMailJunkyBodyInput = {
   subject: string;
   content: string;
   contentType?: 'text/html' | 'text/plain';
-  payload: SendMessagePayload;
   fromEmail: string;
   fromName?: string;
+  replyTo?: string;
 };
 
 const buildParameters = (input: BuildMailJunkyBodyInput): PublicParameters => {
-  const { to, subject, content, contentType = 'text/html', payload, fromEmail, fromName } = input;
-  const renderedSubject = replaceSendMessageSubjectHandlebars(subject, payload);
+  const { to, subject, content, contentType = 'text/html', fromEmail, fromName, replyTo } = input;
 
   const base: PublicParameters = {
     from: formatMailbox(fromEmail, fromName),
     to,
-    subject: renderedSubject,
+    subject,
+    ...conditional(replyTo && { reply_to: replyTo }),
   };
 
   if (contentType === 'text/plain') {
     return {
       ...base,
-      text: replaceSendMessageHandlebars(content, payload),
+      text: content,
     };
   }
 
-  const renderedContent = replaceSendMessageHandlebars(content, payload, { escapeHtml: true });
-
   return {
     ...base,
-    html: renderedContent,
-    text: htmlToPlainTextForEmail(renderedContent),
+    html: content,
+    text: htmlToPlainTextForEmail(content),
   };
 };
 
@@ -109,12 +105,16 @@ const sendMessage =
       fromEmail: string,
       fromName?: string
     ): PublicParameters => {
-      const { subject, content, contentType = 'text/html', sendFrom } = details;
-      const renderedSendFrom = sendFrom
-        ? replaceSendMessageHandlebars(sendFrom, localizedPayload)
-        : undefined;
-      const { email: parsedFromEmail, name: parsedFromName } = renderedSendFrom
-        ? parseSendFrom(renderedSendFrom, fromEmail, fromName)
+      // HTML content is escaped by `renderEmailTemplate`; `text/plain` content is left unescaped.
+      const {
+        subject,
+        content,
+        contentType = 'text/html',
+        sendFrom,
+        replyTo,
+      } = renderEmailTemplate(details, localizedPayload);
+      const { email: parsedFromEmail, name: parsedFromName } = sendFrom
+        ? parseSendFrom(sendFrom, fromEmail, fromName, { loose: true })
         : { email: fromEmail, name: fromName };
 
       return buildParameters({
@@ -122,9 +122,9 @@ const sendMessage =
         subject,
         content,
         contentType,
-        payload: localizedPayload,
         fromEmail: parsedFromEmail,
         fromName: parsedFromName,
+        replyTo: replyTo?.email,
       });
     };
 
@@ -133,13 +133,17 @@ const sendMessage =
       ? buildParametersFromCustomTemplate(customTemplate, config.fromEmail, config.fromName)
       : (() => {
           assert(template, new ConnectorError(ConnectorErrorCodes.TemplateNotFound));
+          const { subject, content } = renderEmailTemplate(
+            { subject: template.subject, content: template.content },
+            localizedPayload,
+            { htmlContent: template.type !== 'text/plain' }
+          );
 
           return buildParameters({
             to,
-            subject: template.subject,
-            content: template.content,
+            subject,
+            content,
             contentType: template.type,
-            payload: localizedPayload,
             fromEmail: config.fromEmail,
             fromName: config.fromName,
           });

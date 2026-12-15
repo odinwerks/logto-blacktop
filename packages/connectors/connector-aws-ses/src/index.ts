@@ -15,6 +15,7 @@ import {
   ConnectorType,
   getConfigTemplateByType,
   getLocalizedPayload,
+  renderEmailTemplate,
   validateConfig,
 } from '@logto/connector-kit';
 
@@ -51,12 +52,16 @@ const sendMessage =
     // no translations are configured.
     const localizedPayload = getLocalizedPayload(payload, translations);
 
+    // The content is always sent as `Body.Html`, so payload values are escaped regardless of
+    // `contentType`.
+    const renderedTemplate = renderEmailTemplate(
+      customTemplate ?? { subject: template.subject, content: template.content },
+      localizedPayload,
+      { htmlContent: true }
+    );
     const client: SESv2Client = makeClient(accessKeyId, accessKeySecret, region);
-    const emailContent = makeEmailContent(template, localizedPayload);
-    const command: SendEmailCommand = makeCommand(config, emailContent, to, {
-      template,
-      payload: localizedPayload,
-    });
+    const emailContent = makeEmailContent(renderedTemplate);
+    const command: SendEmailCommand = makeCommand(config, emailContent, to, renderedTemplate);
 
     try {
       const response: SendEmailCommandOutput = await client.send(command);

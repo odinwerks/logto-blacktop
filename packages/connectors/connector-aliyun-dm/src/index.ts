@@ -15,8 +15,7 @@ import {
   ConnectorType,
   validateConfig,
   parseJson,
-  replaceSendMessageHandlebars,
-  replaceSendMessageSubjectHandlebars,
+  renderEmailTemplate,
   getConfigTemplateByType,
   getLocalizedPayload,
 } from '@logto/connector-kit';
@@ -32,6 +31,9 @@ import {
 // Aliyun rejects a `ReplyAddress` with characters outside letters, digits, `_`, `.` and `-`
 // (e.g. `+`) as `InvalidReplyAddress.Malformed`, so validate it before sending.
 const replyAddressGuard = z.string().regex(/^[\w.-]+@[\w-]+(\.[\w-]+)+$/);
+
+const resolveAliyunReplyAddress = (email?: string): string | undefined =>
+  email && replyAddressGuard.safeParse(email).success ? email : undefined;
 
 const sendMessage =
   (
@@ -68,14 +70,15 @@ const sendMessage =
     // no translations are configured.
     const localizedPayload = getLocalizedPayload(payload, translations);
 
-    // The i18n email template may customize the reply-to address. Skip it unless it renders to a
-    // valid address for Aliyun (e.g. an unresolved placeholder or a `+` alias is not one).
-    const renderedReplyTo = customTemplate?.replyTo
-      ? replaceSendMessageHandlebars(customTemplate.replyTo, localizedPayload).trim()
-      : '';
-    const replyAddress = replyAddressGuard.safeParse(renderedReplyTo).success
-      ? renderedReplyTo
-      : undefined;
+    // `HtmlBody` is always an HTML sink, so payload values are escaped regardless of `contentType`.
+    const { subject, content, sendFrom, replyTo } = renderEmailTemplate(
+      customTemplate ?? { subject: template.subject, content: template.content },
+      localizedPayload,
+      { htmlContent: true }
+    );
+    // The i18n email template may customize the reply-to address. Skip it unless it also satisfies
+    // Aliyun's stricter address character set (e.g. a `+` alias is rejected).
+    const replyAddress = resolveAliyunReplyAddress(replyTo?.email);
 
     try {
       const httpResponse = await singleSendMail(
@@ -87,13 +90,9 @@ const sendMessage =
           ...(replyAddress && { ReplyAddress: replyAddress }),
           AddressType: '1',
           ToAddress: to,
-          FromAlias: customTemplate?.sendFrom
-            ? replaceSendMessageHandlebars(customTemplate.sendFrom, localizedPayload)
-            : fromAlias,
-          Subject: replaceSendMessageSubjectHandlebars(template.subject, localizedPayload),
-          HtmlBody: replaceSendMessageHandlebars(template.content, localizedPayload, {
-            escapeHtml: true,
-          }),
+          FromAlias: sendFrom ?? fromAlias,
+          Subject: subject,
+          HtmlBody: content,
         },
         accessKeySecret
       );

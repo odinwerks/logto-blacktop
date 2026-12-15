@@ -13,6 +13,12 @@ import {
   getAccessTokenByRefreshToken,
   ConnectorErrorCodes,
   getLocalizedPayload,
+  DemoConnector,
+  ServiceConnector,
+  demoConnectorIds,
+  serviceConnectorIds,
+  HostedMessagingError,
+  HostedMessagingErrorReason,
 } from './index.js';
 
 describe('validateConfig', () => {
@@ -313,14 +319,33 @@ describe('getAccessTokenByRefreshToken', () => {
     expect(scope).toEqual('chat:read chat:edit');
   });
 
-  it('should surface the error response body from the token endpoint', async () => {
-    const errorBody = { error: 'invalid_grant', error_description: 'Invalid refresh token' };
-    nock(tokenEndpoint).post('').reply(400, errorBody);
+  it.each([400, 403])(
+    'should report a rejected refresh grant without provider details (HTTP %i)',
+    async (status) => {
+      nock(tokenEndpoint)
+        .post('')
+        .reply(status, { error: 'invalid_grant', error_description: mockRefreshToken });
+      await expect(
+        getAccessTokenByRefreshToken(mockedConfig, mockRefreshToken)
+      ).rejects.toMatchObject({
+        code: ConnectorErrorCodes.AuthorizationFailed,
+        data: undefined,
+        message: `ConnectorError: ${ConnectorErrorCodes.AuthorizationFailed}`,
+      });
+    }
+  );
+
+  it.each([
+    [400, JSON.stringify({ error: 'invalid_client' })],
+    [400, 'token endpoint returned plain text'],
+    [503, JSON.stringify({ error: 'invalid_grant' })],
+  ] as const)('should preserve other token endpoint errors (%i, %s)', async (status, body) => {
+    nock(tokenEndpoint).post('').reply(status, body);
     await expect(
       getAccessTokenByRefreshToken(mockedConfig, mockRefreshToken)
     ).rejects.toMatchObject({
       code: ConnectorErrorCodes.General,
-      data: { message: JSON.stringify(errorBody) },
+      data: { message: body },
     });
   });
 });
@@ -439,3 +464,28 @@ describe('getLocalizedPayload', () => {
 });
 
 /* eslint-enable no-script-url */
+describe('connector identifiers and hosted messaging exports', () => {
+  it('excludes legacy logto-sms from demo connectors and exposes ServiceConnector.Sms', () => {
+    expect(DemoConnector).toEqual({
+      Social: 'logto-social-demo',
+    });
+    expect(demoConnectorIds).toEqual(['logto-social-demo']);
+    expect(demoConnectorIds).not.toContain('logto-sms');
+
+    expect(ServiceConnector).toEqual({
+      Email: 'logto-email',
+      Sms: 'logto-sms-service',
+    });
+    expect(serviceConnectorIds).toEqual(['logto-email', 'logto-sms-service']);
+  });
+
+  it('re-exports HostedMessagingError from root entrypoint', () => {
+    const error = new HostedMessagingError({
+      reason: HostedMessagingErrorReason.InsufficientBalance,
+    });
+
+    expect(error).toBeInstanceOf(HostedMessagingError);
+    expect(error.code).toBe(ConnectorErrorCodes.UsageLimitExceeded);
+    expect(error.reason).toBe(HostedMessagingErrorReason.InsufficientBalance);
+  });
+});

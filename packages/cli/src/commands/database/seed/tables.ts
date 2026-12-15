@@ -7,6 +7,7 @@ import {
   defaultTenantId,
   adminTenantId,
   defaultManagementApi,
+  materializeManagementApiScopes,
   createAdminDataInAdminTenant,
   createMeApiInAdminTenant,
   createDefaultSignInExperience,
@@ -54,6 +55,7 @@ import {
   createTenant,
   seedAdminData,
   seedLegacyManagementApiUserRole,
+  seedManagementApiApplication,
   seedManagementApiProxyApplications,
 } from './tenant.js';
 
@@ -153,11 +155,15 @@ export const seedTables = async (
   connection: DatabaseTransactionConnection,
   latestTimestamp: number,
   isCloud: boolean,
-  options: AdminSignInExperienceSeedOptions = {}
+  options: AdminSignInExperienceSeedOptions & { managementApi?: boolean } = {}
 ) => {
   await createTenant(connection, defaultTenantId);
   await seedOidcConfigs(connection, defaultTenantId);
-  await seedAdminData(connection, defaultManagementApi);
+  await seedAdminData(
+    connection,
+    defaultManagementApi,
+    ...materializeManagementApiScopes(defaultTenantId, defaultManagementApi.resource.id)
+  );
 
   /**
    * Create a pre-configured role for the Logto Management API access
@@ -165,7 +171,13 @@ export const seedTables = async (
    *
    * Called after the default tenant's Management API resource and the related all scope have been created.
    */
-  await seedPreConfiguredManagementApiAccessRole(connection, defaultTenantId);
+  const managementApiRoleId = await seedPreConfiguredManagementApiAccessRole(
+    connection,
+    defaultTenantId
+  );
+  const managementApiCredentials = options.managementApi
+    ? await seedManagementApiApplication(connection, managementApiRoleId)
+    : undefined;
 
   await createTenant(connection, adminTenantId);
   await seedOidcConfigs(connection, adminTenantId);
@@ -228,6 +240,8 @@ export const seedTables = async (
   await updateDatabaseTimestamp(connection, latestTimestamp);
 
   consoleLog.succeed('Seed data');
+
+  return managementApiCredentials;
 };
 
 export const seedCloud = async (connection: DatabaseTransactionConnection) => {

@@ -15,17 +15,22 @@ import {
   ConnectorErrorCodes,
   validateConfig,
   ConnectorType,
-  replaceSendMessageHandlebars,
-  replaceSendMessageSubjectHandlebars,
   getConfigTemplateByType,
   formatMailbox,
+  optionalMailboxListGuard,
   parseSendFrom,
-  stripHeaderControlChars,
+  renderEmailTemplate,
+  renderedEmailTemplateGuard,
+  renderTemplate,
 } from '@logto/connector-kit';
 
 import { defaultMetadata, endpoint } from './constant.js';
 import { ContentType, smtp2goEmailConfigGuard } from './types.js';
 import type { Smtp2goEmailConfig, Smtp2goEmailRequest } from './types.js';
+
+const renderedCustomTemplateGuard = renderedEmailTemplateGuard.extend({
+  replyTo: optionalMailboxListGuard,
+});
 
 const buildRequestFromDefaultTemplate = (
   to: string,
@@ -33,10 +38,11 @@ const buildRequestFromDefaultTemplate = (
   template: Smtp2goEmailConfig['templates'][0],
   payload: SendMessagePayload
 ): Smtp2goEmailRequest => {
-  const subject = replaceSendMessageSubjectHandlebars(template.subject, payload);
-  const content = replaceSendMessageHandlebars(template.content, payload, {
-    escapeHtml: template.type === ContentType.Html,
-  });
+  const { subject, content } = renderEmailTemplate(
+    { subject: template.subject, content: template.content },
+    payload,
+    { htmlContent: template.type === ContentType.Html }
+  );
 
   return {
     api_key: config.apiKey,
@@ -50,32 +56,32 @@ const buildRequestFromDefaultTemplate = (
 const buildRequestFromCustomTemplate = (
   to: string,
   config: Smtp2goEmailConfig,
-  { subject, content, sendFrom, replyTo, contentType = 'text/html' }: EmailTemplateDetails,
+  template: EmailTemplateDetails,
   payload: SendMessagePayload
 ): Smtp2goEmailRequest => {
-  const processedSubject = replaceSendMessageSubjectHandlebars(subject, payload);
-  const processedContent = replaceSendMessageHandlebars(content, payload, {
-    escapeHtml: contentType === 'text/html',
+  const {
+    subject,
+    content,
+    sendFrom,
+    replyTo,
+    contentType = 'text/html',
+  } = renderTemplate(template, payload, renderedCustomTemplateGuard, {
+    // Payload values in HTML bodies are escaped; plaintext bodies are left as-is.
+    escapeHtmlFields: (template.contentType ?? 'text/html') === 'text/html' ? ['content'] : [],
   });
-  const renderedSendFrom = sendFrom ? replaceSendMessageHandlebars(sendFrom, payload) : undefined;
-  const { email: senderEmail, name: senderName } = renderedSendFrom
-    ? parseSendFrom(renderedSendFrom, config.sender, config.senderName)
+  const { email: senderEmail, name: senderName } = sendFrom
+    ? parseSendFrom(sendFrom, config.sender, config.senderName, { loose: true })
     : { email: config.sender, name: config.senderName };
-  const processedReplyTo = replyTo
-    ? stripHeaderControlChars(replaceSendMessageHandlebars(replyTo, payload)).trim()
-    : undefined;
 
   return {
     api_key: config.apiKey,
     to: [to],
     sender: formatMailbox(senderEmail, senderName),
-    subject: processedSubject,
-    ...(contentType === 'text/html'
-      ? { html_body: processedContent }
-      : { text_body: processedContent }),
+    subject,
+    ...(contentType === 'text/html' ? { html_body: content } : { text_body: content }),
     ...conditional(
-      processedReplyTo && {
-        custom_headers: [{ header: 'Reply-To', value: processedReplyTo }],
+      replyTo && {
+        custom_headers: [{ header: 'Reply-To', value: replyTo }],
       }
     ),
   };

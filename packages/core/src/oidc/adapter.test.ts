@@ -9,7 +9,7 @@ import { errors } from 'oidc-provider';
 import snakecaseKeys from 'snakecase-keys';
 
 import { mockApplication } from '#src/__mocks__/index.js';
-import type { EnvSet } from '#src/env-set/index.js';
+import { EnvSet } from '#src/env-set/index.js';
 import { mockEnvSet } from '#src/test-utils/env-set.js';
 import { MockQueries } from '#src/test-utils/tenant.js';
 
@@ -208,18 +208,27 @@ describe('postgres Adapter', () => {
 const loadClientAdapter = async ({
   isSsrfProtectionEnabled = true,
   ssrfAllowedAddresses = [],
+  isMultiTenancy = false,
   cimdEnabled = true,
+  tenantId = mockEnvSet.tenantId,
   findApplicationById,
 }: {
   isSsrfProtectionEnabled?: boolean;
   ssrfAllowedAddresses?: string[];
+  isMultiTenancy?: boolean;
   cimdEnabled?: boolean;
+  tenantId?: string;
   findApplicationById: jest.Mock;
 }) => {
   jest.resetModules();
   mockEsm('#src/env-set/index.js', () => ({
     EnvSet: {
-      values: { isSsrfProtectionEnabled, ssrfAllowedAddresses },
+      values: {
+        ...EnvSet.values,
+        isSsrfProtectionEnabled,
+        ssrfAllowedAddresses,
+        isMultiTenancy,
+      },
     },
   }));
 
@@ -231,8 +240,12 @@ const loadClientAdapter = async ({
   const { default: loadedAdapter } = await import('./adapter.js');
   const { errors } = await import('oidc-provider');
 
-  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- minimal env-set stub scoped to the field the adapter reads
-  const envSet = { oidc: { cimdEnabled } } as EnvSet;
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- minimal env-set stub scoped to the fields the adapter reads
+  const envSet = {
+    tenantId,
+    oidc: { ...mockEnvSet.oidc, cimdEnabled },
+    endpoint: mockEnvSet.endpoint,
+  } as EnvSet;
   const adapter = loadedAdapter(
     envSet,
     new MockQueries({ applications: { findApplicationById } }),
@@ -245,6 +258,7 @@ const loadClientAdapter = async ({
     errors,
   };
 };
+
 
 describe('client adapter `find` fallback contract', () => {
   const registeredClientId = 'some_client_id';

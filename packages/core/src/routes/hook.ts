@@ -1,5 +1,6 @@
 import {
   Hooks,
+  ManagementApiScope,
   logResponseGuard,
   ProductEvent,
   type WebhookLogPrefix,
@@ -15,9 +16,9 @@ import { conditional, deduplicate, yes } from '@silverhand/essentials';
 import { subDays } from 'date-fns';
 import { z } from 'zod';
 
-import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import koaGuard from '#src/middleware/koa-guard.js';
+import koaManagementApiPermission from '#src/middleware/koa-management-api-permission.js';
 import koaPagination from '#src/middleware/koa-pagination.js';
 import { koaReportSubscriptionUpdates, koaQuotaGuard } from '#src/middleware/koa-quota-guard.js';
 import assertThat from '#src/utils/assert-that.js';
@@ -68,6 +69,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.get(
     '/hooks',
+    koaManagementApiPermission(ManagementApiScope.ReadHooks),
     koaPagination({ isOptional: true }),
     koaGuard({
       query: z.object({ includeExecutionStats: z.string().optional() }),
@@ -110,6 +112,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.get(
     '/hooks/:id',
+    koaManagementApiPermission(ManagementApiScope.ReadHooks),
     koaGuard({
       params: z.object({ id: z.string() }),
       query: z.object({ includeExecutionStats: z.string().optional() }),
@@ -133,6 +136,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.get(
     '/hooks/:id/recent-logs',
+    koaManagementApiPermission(ManagementApiScope.ReadHooks),
     koaPagination(),
     koaGuard({
       params: z.object({ id: z.string() }),
@@ -158,14 +162,10 @@ export default function hookRoutes<T extends ManagementApiRouter>(
       validateTimeWindow(userStart, userEnd);
 
       const includeKeyPrefix: WebhookLogPrefix[] = [hook.Type.TriggerHook];
-      // Durable job queue: widen the default lookback window from 24h to 48h when dev features are
-      // enabled so entries that fail after the 24h retry window remain visible for 24h to redeliver.
-      // When the caller supplies either bound, honor their window as-is and skip the default.
-      const defaultLookbackDays = EnvSet.values.isDevFeaturesEnabled ? 2 : 1;
+      // Default to 48 hours so entries that fail after the 24-hour retry window stay visible for
+      // 24 hours to redeliver. When the caller supplies either bound, honor their window as-is.
       const hasExplicitWindow = userStart !== undefined || userEnd !== undefined;
-      const startTime = hasExplicitWindow
-        ? userStart
-        : subDays(new Date(), defaultLookbackDays).getTime();
+      const startTime = hasExplicitWindow ? userStart : subDays(new Date(), 2).getTime();
       const endTime = userEnd;
 
       const [{ count, isCapped }, logs] = await Promise.all([
@@ -196,28 +196,27 @@ export default function hookRoutes<T extends ManagementApiRouter>(
     }
   );
 
-  // Durable job queue: expose webhook manual redelivery only when dev features are enabled.
-  if (EnvSet.values.isDevFeaturesEnabled) {
-    router.post(
-      '/hooks/:id/recent-logs/:logId/redeliver',
-      koaGuard({
-        params: z.object({ id: z.string(), logId: z.string() }),
-        response: z.object({ logId: z.string() }),
-        status: [202, 404, 409, 422, 429],
-      }),
-      async (ctx, next) => {
-        const { id, logId } = ctx.guard.params;
+  router.post(
+    '/hooks/:id/recent-logs/:logId/redeliver',
+    koaManagementApiPermission(ManagementApiScope.UpdateHooks),
+    koaGuard({
+      params: z.object({ id: z.string(), logId: z.string() }),
+      response: z.object({ logId: z.string() }),
+      status: [202, 404, 409, 422, 429],
+    }),
+    async (ctx, next) => {
+      const { id, logId } = ctx.guard.params;
 
-        ctx.body = await redeliverHookLog(id, logId);
-        ctx.status = 202;
+      ctx.body = await redeliverHookLog(id, logId);
+      ctx.status = 202;
 
-        return next();
-      }
-    );
-  }
+      return next();
+    }
+  );
 
   router.post(
     '/hooks',
+    koaManagementApiPermission(ManagementApiScope.CreateHooks),
     koaQuotaGuard({ key: 'hooksLimit', quota }),
     koaGuard({
       body: Hooks.createGuard.omit({ id: true, signingKey: true }).extend({
@@ -226,6 +225,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
       }),
       response: Hooks.guard,
       responseForOpenApi: availableHookOpenApiGuard,
+      allowUnmaskedCredentials: ['signingKey'],
       status: [201, 400],
     }),
     koaReportSubscriptionUpdates({
@@ -255,6 +255,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.post(
     '/hooks/:id/test',
+    koaManagementApiPermission(ManagementApiScope.UpdateHooks),
     koaGuard({
       params: z.object({ id: z.string() }),
       body: z.object({ events: nonemptyUniqueHookEventsGuard, config: hookConfigGuard }),
@@ -276,6 +277,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.patch(
     '/hooks/:id',
+    koaManagementApiPermission(ManagementApiScope.UpdateHooks),
     koaGuard({
       params: z.object({ id: z.string() }),
       body: Hooks.createGuard
@@ -303,10 +305,12 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.patch(
     '/hooks/:id/signing-key',
+    koaManagementApiPermission(ManagementApiScope.UpdateHooks),
     koaGuard({
       params: z.object({ id: z.string() }),
       response: Hooks.guard,
       responseForOpenApi: availableHookOpenApiGuard,
+      allowUnmaskedCredentials: ['signingKey'],
       status: [200, 404],
     }),
     async (ctx, next) => {
@@ -324,6 +328,7 @@ export default function hookRoutes<T extends ManagementApiRouter>(
 
   router.delete(
     '/hooks/:id',
+    koaManagementApiPermission(ManagementApiScope.DeleteHooks),
     koaGuard({ params: z.object({ id: z.string() }), status: [204, 404] }),
     koaReportSubscriptionUpdates({
       key: 'hooksLimit',

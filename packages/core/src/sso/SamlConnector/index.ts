@@ -180,7 +180,17 @@ class SamlConnector {
 
     const profileMap = attributeMappingPostProcessor(this.idpConfig.attributeMapping);
 
-    return getExtendedUserInfoFromRawUserProfile(rawUserProfile, profileMap);
+    const userInfo = getExtendedUserInfoFromRawUserProfile(rawUserProfile, profileMap);
+
+    if (!this.idpConfig.disableEmailSync) {
+      return userInfo;
+    }
+
+    // Strip `email` after mapping, not from the map: unmapped attributes keep their names, so a raw
+    // `email` attribute lands there too.
+    const { email, ...rest } = userInfo;
+
+    return { ...rest, ...conditional(email && { unverifiedEmail: email }) };
   }
 
   /**
@@ -330,7 +340,7 @@ class SamlConnector {
 
     if (idpMetadataXml) {
       // Samlify validator swallows the error, validate the XML metadata on our own.
-      // Other appearance of SAML metadata validator is using '@authenio/samlify-node-xmllint',
+      // Other appearance of SAML metadata validator is using '@authenio/samlify-xmllint-wasm',
       // but this validator failed to resolve a valid XML file. Align the use of validator later on.
       try {
         XMLValidator.validate(idpMetadataXml, {

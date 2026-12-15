@@ -11,6 +11,7 @@ const description = {
   privacy_policy: '隱私政策',
   create_account: '創建帳號',
   switch_account: '切換帳號',
+  select_account: '選擇帳戶',
   or: '或',
   and: '和',
   enter_passcode: '驗證碼已經發送至你的{{address}} {{target}}',
@@ -117,6 +118,7 @@ const description = {
   support_website: '支援網站: <link></link>',
   switch_account_title: '目前以 {{account}} 登錄',
   switch_account_description: '若要繼續，你將退出當前帳號，並自動切換到新帳號。',
+  select_account_description: '使用其他帳戶成功登入後，目前帳戶將自動登出。',
   continue_to_app_title: '返回應用程式',
   continue_to_app_description: '繼續即可返回應用程式。',
   about_yourself: '告訴我們一些關於你自己的事情',
@@ -132,6 +134,13 @@ const description = {
     verification_code_description: '發送至 {{target}}',
   },
   select_wallet: '選擇錢包',
+  consented: '已授權',
+  consent_required: '需要授權',
+  new_permissions_requested: '要求的新權限',
+  already_approved_permissions: '已核准的權限',
+  search_organizations: '搜尋組織',
+  select_an_organization: '選擇組織',
+  no_organizations_found: '找不到組織',
 };
 
 export default Object.freeze(description);

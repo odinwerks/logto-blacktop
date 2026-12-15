@@ -11,6 +11,7 @@ const description = {
   privacy_policy: 'Zásady ochrany soukromí',
   create_account: 'Vytvořit účet',
   switch_account: 'Přepnout účet',
+  select_account: 'Vyber účet',
   or: 'nebo',
   and: 'a',
   enter_passcode: 'Ověřovací kód byl odeslán na tvou {{address}} {{target}}',
@@ -134,6 +135,7 @@ const description = {
   switch_account_title: 'Momentálně jsi přihlášen/a jako {{account}}',
   switch_account_description:
     'Pro pokračování budeš odhlášen/a z aktuálního účtu a automaticky přepnut/a na nový účet.',
+  select_account_description: 'Jakmile se přihlásíš jiným účtem, budeš z tohoto účtu odhlášen/a.',
   continue_to_app_title: 'Návrat do aplikace',
   continue_to_app_description: 'Pokračujte a vraťte se do aplikace.',
   about_yourself: 'Řekni nám něco o sobě',
@@ -149,6 +151,13 @@ const description = {
     verification_code_description: 'Odeslat na {{target}}',
   },
   select_wallet: 'Vyberte peněženku',
+  consented: 'Souhlas udělen',
+  consent_required: 'Vyžaduje se souhlas',
+  new_permissions_requested: 'Nově požadovaná oprávnění',
+  already_approved_permissions: 'Již schválená oprávnění',
+  search_organizations: 'Hledat organizace',
+  select_an_organization: 'Vyberte organizaci',
+  no_organizations_found: 'Nebyly nalezeny žádné organizace',
 };
 
 export default Object.freeze(description);

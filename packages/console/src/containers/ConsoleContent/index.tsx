@@ -2,6 +2,7 @@ import { Fragment, Suspense, useContext } from 'react';
 import { useOutletContext, useRoutes } from 'react-router-dom';
 import { safeLazy } from 'react-safe-lazy';
 
+import BuildIntegrityBanner from '@/components/BuildIntegrityBanner';
 import DelayedSuspenseFallback from '@/components/DelayedSuspenseFallback';
 import HostedEmailCapBanner from '@/components/HostedEmailCapBanner';
 import OssTenantMfaBanner from '@/components/OssTenantMfaBanner';
@@ -44,6 +45,7 @@ function ConsoleContent() {
             <ReadOnlyAccessNotification />
           </Fragment>
           <OssTenantMfaBanner />
+          <BuildIntegrityBanner />
           <Suspense fallback={<DelayedSuspenseFallback />}>{routes}</Suspense>
         </div>
       </OverlayScrollbar>

@@ -11,6 +11,7 @@ const description = {
   privacy_policy: 'Privacy Policy',
   create_account: 'Create account',
   switch_account: 'Switch account',
+  select_account: 'Choose an account',
   or: 'or',
   and: 'and',
   enter_passcode: 'The verification code has been sent to your {{address}} {{target}}',
@@ -134,6 +135,8 @@ const description = {
   switch_account_title: 'You are currently signed in as {{account}}',
   switch_account_description:
     'To continue, you will be signed out of the current account, and switch to the new account automatically.',
+  select_account_description:
+    'Once you sign in with another account, you’ll be signed out of this one.',
   continue_to_app_title: 'Return to the app',
   continue_to_app_description: 'Continue to return to the app.',
   about_yourself: 'Tell us about yourself',
@@ -149,6 +152,13 @@ const description = {
     phone_verification_code: 'Phone verification code',
     verification_code_description: 'Send to {{target}}',
   },
+  consented: 'Consented',
+  consent_required: 'Consent required',
+  new_permissions_requested: 'New permissions requested',
+  already_approved_permissions: 'Already approved permissions',
+  search_organizations: 'Search organizations',
+  select_an_organization: 'Select an organization',
+  no_organizations_found: 'No organizations found',
 };
 
 export default Object.freeze(description);

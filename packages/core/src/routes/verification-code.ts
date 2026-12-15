@@ -1,5 +1,6 @@
 import { TemplateType } from '@logto/connector-kit';
 import {
+  ManagementApiScope,
   requestVerificationCodePayloadGuard,
   SentinelActivityAction,
   verifyVerificationCodePayloadGuard,
@@ -7,6 +8,7 @@ import {
 
 import koaGuard from '#src/middleware/koa-guard.js';
 import { getTrustedClientIp } from '#src/sentinel/client-ip.js';
+import koaManagementApiPermission from '#src/middleware/koa-management-api-permission.js';
 import { buildMessageRateGuard, withMessageRateGuard } from '#src/sentinel/message-rate-guard.js';
 
 import type { ManagementApiRouter, RouterInitArgs } from './types.js';
@@ -22,6 +24,7 @@ export default function verificationCodeRoutes<T extends ManagementApiRouter>(
 
   router.post(
     '/verification-codes',
+    koaManagementApiPermission(ManagementApiScope.CreateVerificationCodes),
     koaGuard({
       body: requestVerificationCodePayloadGuard,
       status: [204, 400, 429, 501],
@@ -50,6 +53,7 @@ export default function verificationCodeRoutes<T extends ManagementApiRouter>(
 
   router.post(
     '/verification-codes/verify',
+    koaManagementApiPermission(ManagementApiScope.UpdateVerificationCodes),
     koaGuard({
       body: verifyVerificationCodePayloadGuard,
       status: [204, 400],

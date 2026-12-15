@@ -11,6 +11,7 @@ const description = {
   privacy_policy: '隐私政策',
   create_account: '创建帐号',
   switch_account: '切换账户',
+  select_account: '选择账号',
   or: '或',
   and: '和',
   enter_passcode: '验证码已经发送至你的{{ address }} {{target}}',
@@ -117,6 +118,7 @@ const description = {
   support_website: '支持网站：<link></link>',
   switch_account_title: '你当前登录的账号是 {{account}}',
   switch_account_description: '要继续，你将退出当前账户，并自动切换到新账户。',
+  select_account_description: '使用其他账号登录成功后，当前账号将自动退出。',
   continue_to_app_title: '返回应用',
   continue_to_app_description: '继续即可返回应用。',
   about_yourself: '介绍一下你自己',
@@ -132,6 +134,13 @@ const description = {
     verification_code_description: '发送至 {{target}}',
   },
   select_wallet: '选择钱包',
+  consented: '已授权',
+  consent_required: '需要授权',
+  new_permissions_requested: '请求的新权限',
+  already_approved_permissions: '已批准的权限',
+  search_organizations: '搜索组织',
+  select_an_organization: '选择组织',
+  no_organizations_found: '未找到组织',
 };
 
 export default Object.freeze(description);

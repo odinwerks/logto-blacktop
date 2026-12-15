@@ -1,18 +1,21 @@
 /**
- * Validates a full email address using the former `/^\S+@\S+\.\S+$/` shape, while rejecting HTML
- * metacharacters (`<`, `>`, `"`) and control characters, which must not be copied into HTML email
- * templates. An apostrophe is valid in the local part (RFC 5322 atext, e.g. `o'brien@example.com`)
- * and is rejected only in the domain; the local part is capped at 64 characters and the whole
- * address at 254. HTML renderers escape `'` on substitution.
+ * Validates a full email address so that an accepted value names exactly one mailbox and is safe
+ * to copy into email templates and headers.
  *
- * The pattern is written for linear-time matching: it anchors on the first `@` after the first
- * character and on the first `.` after the domain's first character, and each quantifier is
- * followed by a delimiter it cannot consume. The former pattern let `\S+` consume an unbounded
- * suffix and then backtracked one character at a time, so an anonymous 100 kB identifier blocked
- * the event loop for seconds (ReDoS).
+ * - Excludes the address syntax that mail libraries parse (quotes, comments, groups, lists and
+ *   domain literals: `"(),:;<>@[\]`), whitespace and control characters, which some of them drop.
+ *   This also rules out the HTML metacharacters `<`, `>` and `"`.
+ * - An apostrophe is valid in the local part (RFC 5322 atext, e.g. `o'brien@example.com`) and is
+ *   rejected in the domain. HTML renderers escape `'` on substitution.
+ * - The local part is capped at 64 characters and the whole address at 254.
+ * - Domain labels must be non-empty, so `a@.b.c`, `a@b..c` and `a@b.c.` are rejected.
+ *
+ * Each part also excludes the separator that follows it (`@` after the local part, `.` after a
+ * domain label), which keeps matching linear in the input length (the former `\S+` pattern was
+ * vulnerable to ReDoS).
  */
 export const emailRegEx =
-  /^(?![\s\S]{255})[^\s\p{Cc}<>"][^\s\p{Cc}@<>"]{0,63}@[^\s\p{Cc}<>"'][^\s\p{Cc}.<>"']*\.[^\s\p{Cc}<>"']+$/u;
+  /^(?![\s\S]{255})[^\s\p{Cc}"(),:;<>@[\\\]]{1,64}@[^\s\p{Cc}"'(),.:;<>@[\\\]]+(?:\.[^\s\p{Cc}"'(),.:;<>@[\\\]]+)+$/u;
 /** Validates full email address or email domain. */
 export const emailOrEmailDomainRegEx =
   /^(?:[^\s@]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+|@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)$(?![\s\S])/u;

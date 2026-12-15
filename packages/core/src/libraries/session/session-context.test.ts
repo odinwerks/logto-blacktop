@@ -39,22 +39,41 @@ const context = createContextWithRouteParameters();
 type Interaction = Awaited<ReturnType<Provider['interactionDetails']>>;
 
 const interactionLastSubmission = {
+  login: { accountId: mockUser.id },
   interactionEvent: InteractionEvent.SignIn,
   userId: mockUser.id,
   verificationRecords: [],
 };
 
-const buildInteractionDetails = (clientId: string) =>
+const buildInteractionDetails = (
+  clientId: string,
+  lastSubmission: Interaction['lastSubmission'] = interactionLastSubmission
+) =>
   ({
     session: { accountId: mockUser.id, uid: 'sessionUid' },
     params: { client_id: clientId },
     prompt: { details: {} },
-    lastSubmission: interactionLastSubmission,
+    lastSubmission,
   }) as unknown as Interaction;
 
 describe('saveInteractionLastSubmissionToSession', () => {
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('preserves the stored login when consent follows account selection', async () => {
+    const interactionDetails = buildInteractionDetails('clientId', { select_account: 'current' });
+    const provider = createMockProvider(jest.fn().mockResolvedValue(interactionDetails), Grant);
+
+    await consent({
+      ctx: context,
+      provider,
+      envSet: mockEnvSet,
+      queries,
+      interactionDetails,
+    });
+
+    expect(oidcSessionExtensionsInsert).not.toHaveBeenCalled();
   });
 
   it('should persist lastSubmission to session', async () => {

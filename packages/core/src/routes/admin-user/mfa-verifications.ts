@@ -1,4 +1,11 @@
-import { isVerificationCodeMfaFactor, MfaFactor } from '@logto/schemas';
+import {
+  AdditionalIdentifier,
+  isVerificationCodeMfaFactor,
+  ManagementApiScope,
+  MfaFactor,
+  PredefinedScope,
+  SentinelActivityAction,
+} from '@logto/schemas';
 import { getUserDisplayName } from '@logto/shared';
 import { yes } from '@silverhand/essentials';
 import { authenticator } from 'otplib';
@@ -15,7 +22,9 @@ import {
   generateTotpSecret,
   validateTotpSecret,
 } from '#src/libraries/verification-helpers/totp-validation.js';
+import { verifyUserTotpCode } from '#src/libraries/verification-helpers/totp-verification.js';
 import koaGuard from '#src/middleware/koa-guard.js';
+import koaManagementApiPermission from '#src/middleware/koa-management-api-permission.js';
 import assertThat from '#src/utils/assert-that.js';
 import {
   adminUserMfaVerificationResponseGuard,
@@ -23,6 +32,7 @@ import {
   transpileUserMfaVerifications,
 } from '#src/utils/user.js';
 
+import { withSentinel } from '../experience/classes/libraries/sentinel-guard.js';
 import type { ManagementApiRouter, RouterInitArgs } from '../types.js';
 
 export default function adminUserMfaVerificationsRoutes<T extends ManagementApiRouter>(
@@ -35,6 +45,7 @@ export default function adminUserMfaVerificationsRoutes<T extends ManagementApiR
       libraries: {
         users: { addUserMfaVerification },
       },
+      sentinel,
     },
   ] = args;
   const {
@@ -43,6 +54,7 @@ export default function adminUserMfaVerificationsRoutes<T extends ManagementApiR
 
   router.get(
     '/users/:userId/mfa-verifications',
+    koaManagementApiPermission(ManagementApiScope.ReadUsers),
     koaGuard({
       params: object({ userId: string() }),
       query: object({ includeWebAuthnCredentials: string().optional() }),
@@ -56,7 +68,8 @@ export default function adminUserMfaVerificationsRoutes<T extends ManagementApiR
       } = ctx.guard;
       const user = await findUserById(userId);
       ctx.body = transpileUserMfaVerifications(user.mfaVerifications, {
-        includeWebAuthnCredentials: yes(includeWebAuthnCredentials),
+        includeWebAuthnCredentials:
+          yes(includeWebAuthnCredentials) && ctx.auth.scopes.has(PredefinedScope.All),
       });
       return next();
     }
@@ -180,6 +193,50 @@ export default function adminUserMfaVerificationsRoutes<T extends ManagementApiR
       const codes = ctx.guard.body.codes ?? generateBackupCodes();
       await addUserMfaVerification(id, { type: MfaFactor.BackupCode, codes });
       ctx.body = { codes, type: MfaFactor.BackupCode };
+      return next();
+    }
+  );
+
+  router.post(
+    '/users/:userId/mfa-verifications/totp/verify',
+    koaGuard({
+      params: object({ userId: string() }),
+      body: object({ code: string().min(1) }),
+      status: [204, 400, 404],
+    }),
+    async (ctx, next) => {
+      const {
+        params: { userId },
+        body: { code },
+      } = ctx.guard;
+
+      const { id, mfaVerifications } = await findUserById(userId);
+
+      await withSentinel(
+        {
+          ctx,
+          sentinel,
+          queries,
+          action: SentinelActivityAction.MfaTotp,
+          identifier: {
+            type: AdditionalIdentifier.UserId,
+            value: id,
+          },
+          payload: {
+            callerType: ctx.auth.type,
+            callerId: ctx.auth.id,
+          },
+        },
+        verifyUserTotpCode({
+          queries,
+          userId: id,
+          mfaVerifications,
+          code,
+        })
+      );
+
+      ctx.status = 204;
+
       return next();
     }
   );

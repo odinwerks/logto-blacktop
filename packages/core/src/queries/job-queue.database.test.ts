@@ -1,7 +1,7 @@
 /* eslint-disable max-lines -- all Postgres job-queue tests share one test database and must run sequentially in one file */
 /**
  * Query tests for the `jobs` adapters against a seeded Postgres database (`logto db seed --test`).
- * They run only when `JOB_QUEUE_TEST_DB_URL` points to such a database, and they delete every
+ * They run only when `CONCURRENCY_TEST_DB_URL` points to such a database, and they delete every
  * row in its `jobs` table.
  */
 import { createHmac } from 'node:crypto';
@@ -34,19 +34,19 @@ import { WaitingRowCapCache } from '#src/job-queue/waiting-row-cap-cache.js';
 import {
   buildExpiredWebhookLog,
   createWebhookJobHandler,
+  serializeWebhookRedeliveryJobPayload,
   webhookJobType,
 } from '#src/job-queue/webhook-handler.js';
 import { HookContextManager } from '#src/libraries/hook/context-manager.js';
 import { createHookLibrary } from '#src/libraries/hook/index.js';
 import Queries from '#src/tenants/Queries.js';
-import { resetDevFeaturesEnabled, setDevFeaturesEnabled } from '#src/test-utils/dev-features.js';
 
 import { createJobQueueQueries, type CoreJobSettlementMeta } from './job-queue.js';
 import { createJobQueries } from './jobs.js';
 
 const { jest } = import.meta;
 
-const databaseUrl = process.env.JOB_QUEUE_TEST_DB_URL;
+const databaseUrl = process.env.CONCURRENCY_TEST_DB_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
 
 const jobType = 'test';
@@ -278,7 +278,7 @@ describeWithDatabase('job queue queries on Postgres', () => {
   };
 
   beforeAll(async () => {
-    assert(databaseUrl, new Error('JOB_QUEUE_TEST_DB_URL is required'));
+    assert(databaseUrl, new Error('CONCURRENCY_TEST_DB_URL is required'));
     // eslint-disable-next-line @silverhand/fp/no-mutation -- pool handle assigned in beforeAll
     pool = await createPool(databaseUrl, { interceptors: createInterceptorsPreset() });
   });
@@ -1030,6 +1030,9 @@ describeWithDatabase('job queue queries on Postgres', () => {
           deliveryId,
         });
 
+      const rawBody = makePayload('jq-exp-original');
+      const redeliveredFrom = 'jq-exp-prior-log';
+
       await pool.query(sql`
         insert into jobs (
           tenant_id, id, type, group_key, payload, attempts, next_attempt_at, created_at
@@ -1038,6 +1041,9 @@ describeWithDatabase('job queue queries on Postgres', () => {
           (${defaultTenantId}, 'jq-exp-unattempted', ${webhookJobType}, 'jq-hook-exp',
             ${makePayload('jq-exp-unattempted')}, 0, now() - interval '10 seconds',
             now() - interval '25 hours'),
+          (${defaultTenantId}, 'jq-exp-redelivery', ${webhookJobType}, 'jq-hook-exp',
+            ${serializeWebhookRedeliveryJobPayload({ rawBody, redeliveredFrom })},
+            0, now() - interval '10 seconds', now() - interval '25 hours'),
           (${defaultTenantId}, 'jq-exp-attempted', ${webhookJobType}, 'jq-hook-exp',
             ${makePayload('jq-exp-attempted')}, 2, now() - interval '10 seconds',
             now() - interval '25 hours'),
@@ -1055,6 +1061,15 @@ describeWithDatabase('job queue queries on Postgres', () => {
       await pool.query(sql`
         insert into logs (tenant_id, id, key, payload)
         values
+          (${defaultTenantId}, 'jq-exp-redelivery', 'TriggerHook.PostSignIn', ${JSON.stringify({
+            key: 'TriggerHook.PostSignIn',
+            result: LogResult.Error,
+            hookId: 'jq-hook-exp',
+            attempts: 0,
+            redeliveredFrom,
+            hookRequest: { body: JSON.parse(rawBody) as unknown },
+            nextAttemptAt: Date.now() - 5000,
+          })}::jsonb),
           (${defaultTenantId}, 'jq-exp-attempted', 'TriggerHook.PostSignIn', ${JSON.stringify({
             key: 'TriggerHook.PostSignIn',
             result: LogResult.Error,
@@ -1087,9 +1102,10 @@ describeWithDatabase('job queue queries on Postgres', () => {
         })
       ).resolves.toBe(1);
 
-      expect(onBulkExpired).toHaveBeenCalledWith(4);
+      expect(onBulkExpired).toHaveBeenCalledWith(5);
       await expect(findJob('jq-exp-waiting')).resolves.toBeNull();
       await expect(findJob('jq-exp-unattempted')).resolves.toBeNull();
+      await expect(findJob('jq-exp-redelivery')).resolves.toBeNull();
       await expect(findJob('jq-exp-attempted')).resolves.toBeNull();
       await expect(findJob('jq-exp-foreign')).resolves.toBeNull();
 
@@ -1109,6 +1125,16 @@ describeWithDatabase('job queue queries on Postgres', () => {
         },
       });
       expect(fallbackLog?.payload).not.toHaveProperty('nextAttemptAt');
+
+      const redeliveryLog = await findLog('jq-exp-redelivery');
+      expect(redeliveryLog?.payload).toMatchObject({
+        result: LogResult.Error,
+        attempts: 0,
+        redeliveredFrom,
+        hookRequest: { body: { deliveryId: 'jq-exp-original' } },
+        error: 'Webhook delivery retry window expired while circuit breaker was open.',
+      });
+      expect(redeliveryLog?.payload).not.toHaveProperty('nextAttemptAt');
 
       const attemptedLog = await findLog('jq-exp-attempted');
       expect(attemptedLog?.payload).toMatchObject({
@@ -1613,10 +1639,6 @@ describeWithDatabase('job queue queries on Postgres', () => {
   });
 
   describe('waiting-row caps', () => {
-    afterEach(() => {
-      resetDevFeaturesEnabled();
-    });
-
     it('counts jobs bounded by limit per group and per type under tenant RLS', async () => {
       await seed([
         { id: 'cnt-a1', tenantId: defaultTenantId, groupKey: 'hook-a' },
@@ -1648,7 +1670,6 @@ describeWithDatabase('job queue queries on Postgres', () => {
     });
 
     it('enforces per-hook and per-tenant caps end-to-end, writes overflow logs, and refreshes after TTL', async () => {
-      setDevFeaturesEnabled(true);
       await seedHook({
         id: 'jq-cap-hook-a',
         tenantId: defaultTenantId,

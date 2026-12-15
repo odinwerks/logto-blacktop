@@ -18,6 +18,19 @@ const application_details = {
     'Uygulamanızda OIDC bağlantısını kurmak için aşağıdaki bitiş noktalarını ve kimlik bilgilerini kullanın.',
   refresh_token_settings: 'Yenileme belirteci',
   refresh_token_settings_description: 'Bu uygulama için yenileme belirteci kurallarını yönetin.',
+  provider_token_access: {
+    token_storage: 'Belirteç depolama',
+    storage_unavailable: 'Kullanılamıyor',
+    title: 'Sağlayıcı belirteçlerine erişim',
+    description:
+      'Bu uygulamanın hangi sosyal bağlayıcılar üzerinden kullanıcı erişim belirteçlerini alabileceğini seçin. Uygulama, kullanıcılar Logto oturumlarını kapattıktan sonra bile Secret Vault’ta saklanan belirteçlerle kullanıcılar adına sağlayıcının API’sini çağırabilir.',
+    setup_guide: 'Sağlayıcı belirteçlerine erişimi yapılandırın',
+    empty: 'Başlamak için belirteç depolamayı destekleyen bir sosyal bağlayıcı ekleyin.',
+    confirm_grant:
+      '{{app}} uygulamasının {{connector}} bağlayıcısı üzerinden bağlanan tüm kullanıcıların kayıtlı erişim belirteçlerini almasına izin verilsin mi?',
+    confirm_revoke:
+      '{{app}} uygulamasının {{connector}} bağlayıcısı üzerinden erişim belirteçleri alması engellensin mi? Önceden alınan belirteçler, süreleri dolana veya sağlayıcı tarafından iptal edilene kadar geçerli kalabilir.',
+  },
   machine_logs: 'Makine günlükleri',
   application_name: 'Uygulama Adı',
   application_name_placeholder: 'Uygulamam',
@@ -231,6 +244,8 @@ const application_details = {
     assign_title: '{{name}} için makineden makineye rolleri atayın',
     assign_subtitle:
       'Makine-makine uygulamalarının ilgili API kaynaklarına erişmek için makine-makine türünde rolleri olması gerekir.',
+    assign_subtitle_with_union:
+      'Makineden makineye uygulamaların ilgili API kaynaklarına erişebilmesi için makineden makineye rollere sahip olması gerekir. Birden fazla rol atandığında uygulama tüm bu rollerin birleşik izinlerini alır.',
     assign_role_field: 'Makineden makineye rolleri atayın',
     role_search_placeholder: 'Rol adıyla arama yapın',
     added_text: '{{value, number}} eklendi',

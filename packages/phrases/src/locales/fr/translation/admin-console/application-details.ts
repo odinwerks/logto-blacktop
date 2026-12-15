@@ -19,6 +19,20 @@ const application_details = {
   refresh_token_settings: 'Token de rafraîchissement',
   refresh_token_settings_description:
     'Gérez les règles du jeton de rafraîchissement pour cette application.',
+  provider_token_access: {
+    token_storage: 'Stockage des jetons',
+    storage_unavailable: 'Indisponible',
+    title: 'Accès aux jetons du fournisseur',
+    description:
+      'Choisissez les connecteurs sociaux via lesquels cette application peut récupérer les jetons d’accès des utilisateurs. Grâce aux jetons stockés dans Secret Vault, elle peut appeler l’API du fournisseur au nom des utilisateurs, même après leur déconnexion de Logto.',
+    setup_guide: 'Configurer l’accès aux jetons du fournisseur',
+    empty:
+      'Pour commencer, ajoutez un connecteur social qui prend en charge le stockage des jetons.',
+    confirm_grant:
+      'Autoriser {{app}} à récupérer les jetons d’accès stockés pour tout utilisateur lié via le connecteur {{connector}} ?',
+    confirm_revoke:
+      'Empêcher {{app}} de récupérer des jetons d’accès via le connecteur {{connector}} ? Les jetons déjà récupérés peuvent rester valides jusqu’à leur expiration ou leur révocation par le fournisseur.',
+  },
   machine_logs: 'Journaux de machine',
   application_name: "Nom de l'application",
   application_name_placeholder: 'Mon App',
@@ -234,6 +248,8 @@ const application_details = {
     assign_title: 'Attribuer des rôles de machine à machine à {{name}}',
     assign_subtitle:
       'Les applications entre machines doivent avoir des rôles de type machine à machine pour accéder aux ressources API associées.',
+    assign_subtitle_with_union:
+      "Les applications machine à machine doivent disposer de rôles machine à machine pour accéder aux ressources API associées. Lorsque plusieurs rôles sont attribués, l'application reçoit les autorisations combinées de l'ensemble de ces rôles.",
     assign_role_field: 'Attribuer des rôles de machine à machine',
     role_search_placeholder: 'Rechercher par nom de rôle',
     added_text: '{{value, number}} ajouté(s)',

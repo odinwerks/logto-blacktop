@@ -11,6 +11,7 @@ const description = {
   privacy_policy: 'Politique de confidentialité',
   create_account: 'Créer un compte',
   switch_account: 'Changer de compte',
+  select_account: 'Choisir un compte',
   or: 'ou',
   and: 'et',
   enter_passcode: 'Le code a été envoyé à {{address}} {{target}}',
@@ -139,6 +140,8 @@ const description = {
   switch_account_title: 'Vous êtes actuellement connecté en tant que {{account}}',
   switch_account_description:
     'Pour continuer, vous serez déconnecté du compte actuel, et le passage au nouveau compte se fera automatiquement.',
+  select_account_description:
+    'Une fois connecté avec un autre compte, vous serez déconnecté de celui-ci.',
   continue_to_app_title: 'Revenir à l’application',
   continue_to_app_description: 'Continuez pour revenir à l’application.',
   about_yourself: 'Parlez-nous de vous',
@@ -154,6 +157,13 @@ const description = {
     verification_code_description: 'Envoyer à {{target}}',
   },
   select_wallet: 'Sélectionner un portefeuille',
+  consented: 'Consentement donné',
+  consent_required: 'Consentement requis',
+  new_permissions_requested: 'Nouvelles autorisations demandées',
+  already_approved_permissions: 'Autorisations déjà approuvées',
+  search_organizations: 'Rechercher des organisations',
+  select_an_organization: 'Sélectionner une organisation',
+  no_organizations_found: 'Aucune organisation trouvée',
 };
 
 export default Object.freeze(description);

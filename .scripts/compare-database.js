@@ -57,7 +57,8 @@ const queryDatabaseManifest = async (database) => {
     inner join pg_catalog.pg_namespace nsp
     on nsp.oid = connamespace
     where nsp.nspname = 'public'
-    order by conname asc, def asc, conrelid::regclass asc;
+    -- Table OIDs depend on creation order and can differ between fresh and migrated databases.
+    order by conname asc, def asc, rel.relname asc;
   `);
 
   const { rows: indexes } = await pool.query(/* sql */ `
@@ -266,21 +267,7 @@ const queryDatabaseData = async (database, manifests) => {
       }
 
       const data = omitArray(
-        rows.map((row) => {
-          // Fresh installs opt into explicit MFA enrollment; upgrades keep the old setting.
-          // Remove once the release shipping LOG-14724 lands and the released CLI seeds Explicit (LOG-14809).
-          if (
-            table_schema === 'public' &&
-            table_name === 'sign_in_experiences' &&
-            row.tenant_id === 'default' &&
-            row.id === 'default' &&
-            row.mfa?.verificationCodeEnrollment === 'Explicit'
-          ) {
-            return { ...row, mfa: omit(row.mfa, 'verificationCodeEnrollment') };
-          }
-
-          return row;
-        }),
+        rows,
         'id',
         'resource_id',
         'role_id',

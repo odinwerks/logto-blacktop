@@ -1,46 +1,50 @@
 import { UserScope } from '@logto/core-kit';
 import {
-  ApplicationType,
-  applicationSignInExperienceGuard,
-  buildBuiltInApplicationDataForTenant,
   type ConsentInfoResponse,
   consentInfoResponseGuard,
   Organizations,
-  publicApplicationGuard,
   publicUserInfoGuard,
-  isBuiltInApplicationId,
 } from '@logto/schemas';
-import { conditional, conditionalString, deduplicate } from '@silverhand/essentials';
+import { conditional } from '@silverhand/essentials';
 import type Router from 'koa-router';
 import { type IRouterParamContext } from 'koa-router';
 import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
+import { EnvSet } from '#src/env-set/index.js';
 import { consent, getMissingScopes } from '#src/libraries/session/index.js';
 import koaAppAccessControl from '#src/middleware/koa-app-access-control.js';
 import koaGuard from '#src/middleware/koa-guard.js';
 import type { WithInteractionDetailsContext } from '#src/middleware/koa-interaction-details.js';
 import { shouldTreatAsCimdClient } from '#src/oidc/cimd/index.js';
+import { mergeResourceScopeRecords } from '#src/oidc/legacy-grant-rejection.js';
+import { isThirdPartyApplication } from '#src/oidc/resource.js';
 import type TenantContext from '#src/tenants/TenantContext.js';
 import assertThat from '#src/utils/assert-that.js';
 
 import { interactionPrefix } from '../const.js';
 
+import { getConsentApplicationDisplayData } from './application-display.js';
+import { submitIncrementalOrganizationConsent } from './organization-consent-submit.js';
 import {
+  findLegacyRejectedResourceScopes,
+  resolveOrganizationConsentInfo,
+} from './organization-consent.js';
+import {
+  buildResourceScopesToGrant,
   buildResourceScopesToReject,
   filterAndParseMissingResourceScopes,
   revalidateConsentClient,
+  saveUserConsentOrganizations,
 } from './utils.js';
 
-const { InvalidClient, InvalidRedirectUri, InvalidRequest } = errors;
+const { InvalidClient, InvalidRedirectUri } = errors;
 
 export default function consentRoutes<T extends IRouterParamContext>(
   router: Router<unknown, WithInteractionDetailsContext<T>>,
-  { provider, envSet, queries, libraries }: TenantContext
+  tenant: TenantContext
 ) {
-  const {
-    applications: { validateUserConsentOrganizationMembership },
-  } = libraries;
+  const { provider, envSet, queries, libraries } = tenant;
   const consentPath = `${interactionPrefix}/consent`;
 
   router.post(
@@ -48,15 +52,16 @@ export default function consentRoutes<T extends IRouterParamContext>(
     koaGuard({
       body: z.object({
         organizationIds: z.string().array().optional(),
+        organizationConsent: z.boolean().optional(),
       }),
-      status: [200, 400],
+      status: [200, 400, 403, 422],
     }),
     koaAppAccessControl(envSet, libraries),
     async (ctx, next) => {
       const {
         interactionDetails,
         guard: {
-          body: { organizationIds },
+          body: { organizationIds, organizationConsent },
         },
       } = ctx;
 
@@ -90,30 +95,37 @@ export default function consentRoutes<T extends IRouterParamContext>(
         missingOIDCScope,
       });
 
-      // Grant the organizations to the application if the user has selected the organizations
-      if (organizationIds?.length) {
-        /** One grant carries one organization for a CIMD client. */
-        if (treatAsCimdClient) {
-          assertThat(
-            organizationIds.length === 1,
-            new InvalidRequest('at most one organization can be consented to a CIMD client')
-          );
-        }
+      // DEV: Incremental organization consent
+      if (
+        EnvSet.values.isDevFeaturesEnabled &&
+        organizationConsent === true &&
+        !treatAsCimdClient &&
+        (await isThirdPartyApplication(queries, applicationId))
+      ) {
+        ctx.body = {
+          redirectTo: await submitIncrementalOrganizationConsent({
+            ctx,
+            tenant,
+            applicationId,
+            userId,
+            organizationIds,
+            missingOIDCScope,
+            allMissingResourceScopes,
+          }),
+        };
 
-        // Assert that user is a member of all organizations
-        await validateUserConsentOrganizationMembership(userId, organizationIds);
-
-        /** The CIMD counterpart is grant-keyed — `consent()` writes it after `grant.save()`. */
-        if (!treatAsCimdClient) {
-          await queries.applications.userConsentOrganizations.insert(
-            ...organizationIds.map((organizationId) => ({
-              applicationId,
-              userId,
-              organizationId,
-            }))
-          );
-        }
+        return next();
       }
+
+      // Grant the organizations to the application if the user has selected the organizations
+      await saveUserConsentOrganizations({
+        queries,
+        libraries,
+        applicationId,
+        userId,
+        organizationIds,
+        treatAsCimdClient,
+      });
 
       /* === Rebuild resource scopes === */
       // The resource scopes saved in the prompt details lost the organization information.
@@ -131,10 +143,7 @@ export default function consentRoutes<T extends IRouterParamContext>(
             )
           )
         : await queries.applications.userConsentOrganizations
-            .getEntities(Organizations, {
-              applicationId,
-              userId,
-            })
+            .getEntities(Organizations, { applicationId, userId })
             .then(([, entities]) => entities);
 
       // The missingResourceScopes from the prompt details are from `getResourceServerInfo`,
@@ -151,8 +160,10 @@ export default function consentRoutes<T extends IRouterParamContext>(
       });
 
       const organizationsWithMissingResourceScopes = await Promise.all(
-        organizations.map(async ({ name, id }) => {
-          const missingResourceScopes = await filterAndParseMissingResourceScopes({
+        organizations.map(async ({ name, id }) => ({
+          name,
+          id,
+          missingResourceScopes: await filterAndParseMissingResourceScopes({
             resourceScopes: allMissingResourceScopes,
             envSet,
             queries,
@@ -160,48 +171,14 @@ export default function consentRoutes<T extends IRouterParamContext>(
             userId,
             organizationId: id,
             applicationId,
-          });
-
-          return { name, id, missingResourceScopes };
-        })
+          }),
+        }))
       );
       /* === End rebuild resource scopes === */
 
-      // Join the missing resource scopes from the prompt details and the missing resource scopes from the organizations
-      const resourceScopesEntries: Array<[string, string[]]> = missingResourceScopes.map(
-        ({ resource, scopes }) => [resource.indicator, scopes.map(({ name }) => name)]
-      );
-      const resourceScopesToGrant: Record<string, string[]> = Object.fromEntries(
-        organizationsWithMissingResourceScopes.reduce<Array<[string, string[]]>>(
-          (entries, { missingResourceScopes }) => {
-            const organizationEntries: Array<[string, string[]]> = missingResourceScopes.map(
-              ({ resource, scopes }) => [resource.indicator, scopes.map(({ name }) => name)]
-            );
-
-            // The entries whose resource indicator is not present in the previous entries
-            const newEntries: Array<[string, string[]]> = organizationEntries.filter(
-              ([resourceIndicator]) =>
-                !entries.some(([indicator]) => indicator === resourceIndicator)
-            );
-
-            const existingEntries: Array<[string, string[]]> = entries.map(
-              ([indicator, scopes]) => {
-                const organizationEntry = organizationEntries.find(
-                  ([resourceIndicator]) => resourceIndicator === indicator
-                );
-
-                if (!organizationEntry) {
-                  return [indicator, scopes];
-                }
-
-                return [indicator, deduplicate([...scopes, ...organizationEntry[1]])];
-              }
-            );
-
-            return [...newEntries, ...existingEntries];
-          },
-          resourceScopesEntries
-        )
+      const resourceScopesToGrant = buildResourceScopesToGrant(
+        missingResourceScopes,
+        organizationsWithMissingResourceScopes
       );
 
       const resourceScopesToReject = buildResourceScopesToReject(
@@ -235,7 +212,7 @@ export default function consentRoutes<T extends IRouterParamContext>(
   router.get(
     consentPath,
     koaGuard({
-      status: [200, 400],
+      status: [200, 400, 403],
       response: consentInfoResponseGuard,
     }),
     koaAppAccessControl(envSet, libraries),
@@ -244,7 +221,13 @@ export default function consentRoutes<T extends IRouterParamContext>(
 
       const {
         session,
-        params: { client_id: clientId, redirect_uri: redirectUri },
+        params: {
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          scope,
+          resource,
+          organization_id: boundOrganizationId,
+        },
         prompt,
       } = interactionDetails;
 
@@ -259,65 +242,13 @@ export default function consentRoutes<T extends IRouterParamContext>(
 
       const treatAsCimdClient = shouldTreatAsCimdClient(envSet, clientId);
 
-      /**
-       * CIMD clients are unregistered: display data comes from the provider-resolved metadata
-       * document (cache-backed) instead of the applications table, and no application-level
-       * sign-in experience or device-flow variant exists for them.
-       */
-      const getApplicationDisplayData = async (): Promise<{
-        application: ConsentInfoResponse['application'];
-        isDeviceFlowApplication: boolean;
-      }> => {
-        if (treatAsCimdClient) {
-          const client = await provider.Client.find(clientId);
-          assertThat(client, new InvalidClient('client must be available'));
-
-          /**
-           * The document's `client_name` is fully controlled by the remote, unregistered client,
-           * so it must never be the page's only identity signal (CIMD draft-02 §8.5) — the
-           * unforgeable identifier URL rides in `id` for the consent page to render beside it.
-           *
-           * `client_name` is optional in the document and the provider neither requires nor
-           * defaults it, so an absent name stays absent: it empties rather than borrowing another
-           * value, and the consent page owns what to show in its place.
-           */
-          return {
-            application: {
-              id: clientId,
-              name: conditionalString(client.clientName),
-              termsOfUseUrl: client.tosUri,
-              privacyPolicyUrl: client.policyUri,
-              ...conditional(client.logoUri && { branding: { logoUrl: client.logoUri } }),
-            },
-            isDeviceFlowApplication: false,
-          };
-        }
-
-        const application = isBuiltInApplicationId(clientId)
-          ? buildBuiltInApplicationDataForTenant('', clientId)
-          : await queries.applications.findApplicationById(clientId);
-
-        const applicationSignInExperience =
-          await queries.applicationSignInExperiences.safeFindSignInExperienceByApplicationId(
-            clientId
-          );
-
-        return {
-          // Merge the public application data and application sign-in-experience data
-          application: {
-            ...publicApplicationGuard.parse(application),
-            ...conditional(
-              applicationSignInExperience &&
-                applicationSignInExperienceGuard.parse(applicationSignInExperience)
-            ),
-          },
-          isDeviceFlowApplication:
-            application.type === ApplicationType.Native &&
-            Boolean(application.customClientMetadata.isDeviceFlow),
-        };
-      };
-
-      const { application, isDeviceFlowApplication } = await getApplicationDisplayData();
+      const { application, isDeviceFlowApplication, isThirdParty } =
+        await getConsentApplicationDisplayData({
+          provider,
+          queries,
+          clientId,
+          treatAsCimdClient,
+        });
 
       if (!isDeviceFlowApplication) {
         assertThat(
@@ -342,49 +273,78 @@ export default function consentRoutes<T extends IRouterParamContext>(
         );
       }
 
-      const userInfo = await queries.users.findUserById(accountId);
-
       const { missingOIDCScope, missingResourceScopes: allMissingResourceScopes = {} } =
         getMissingScopes(prompt);
 
-      // The missingResourceScopes from the prompt details are from `getResourceServerInfo`,
-      // which contains resource scopes and organization resource scopes.
-      // We need to separate the organization resource scopes from the resource scopes.
-      // The "scopes" in `missingResourceScopes` do not have "id", so we have to rebuild the scopes list.
-      const missingResourceScopes = await filterAndParseMissingResourceScopes({
-        resourceScopes: allMissingResourceScopes,
-        envSet,
-        queries,
-        libraries,
-        userId: accountId,
-        applicationId: clientId,
-      });
+      const resolveLegacyOrganizations = async () => {
+        const organizations = missingOIDCScope?.includes(UserScope.Organizations)
+          ? await queries.organizations.relations.users.getOrganizationsByUserId(accountId)
+          : [];
 
-      // Find the organizations if the application is requesting the organizations scope.
-      const organizations = missingOIDCScope?.includes(UserScope.Organizations)
-        ? await queries.organizations.relations.users.getOrganizationsByUserId(accountId)
-        : [];
+        const organizationsWithMissingResourceScopes = await Promise.all(
+          organizations.map(async ({ name, id }) => ({
+            name,
+            id,
+            missingResourceScopes: await filterAndParseMissingResourceScopes({
+              resourceScopes: allMissingResourceScopes,
+              envSet,
+              queries,
+              libraries,
+              userId: accountId,
+              organizationId: id,
+              applicationId: clientId,
+            }),
+          }))
+        );
 
-      const organizationsWithMissingResourceScopes = await Promise.all(
-        organizations.map(async ({ name, id }) => {
-          const missingResourceScopes = await filterAndParseMissingResourceScopes({
-            resourceScopes: allMissingResourceScopes,
-            envSet,
-            queries,
-            libraries,
-            userId: accountId,
-            organizationId: id,
-            applicationId: clientId,
-          });
+        return { organizations: organizationsWithMissingResourceScopes };
+      };
 
-          return { name, id, missingResourceScopes };
-        })
-      );
+      // DEV: Incremental organization consent
+      const isIncrementalOrganizationConsent =
+        EnvSet.values.isDevFeaturesEnabled && !treatAsCimdClient && isThirdParty;
+      // Show the requested scopes a pre-launch consent rejected as missing again; remove with
+      // `#src/oidc/legacy-grant-rejection.js`.
+      const legacyRejectedResourceScopes = isIncrementalOrganizationConsent
+        ? await findLegacyRejectedResourceScopes(provider, interactionDetails)
+        : {};
+
+      const [organizationConsentInfo, userInfo, missingResourceScopes] = await Promise.all([
+        isIncrementalOrganizationConsent
+          ? resolveOrganizationConsentInfo({
+              queries,
+              libraries,
+              applicationId: clientId,
+              userId: accountId,
+              requestedScope: scope,
+              requestedResource: resource,
+              boundOrganizationIdParam: boundOrganizationId,
+              legacyRejectedResourceScopes,
+            })
+          : resolveLegacyOrganizations(),
+        queries.users.findUserById(accountId),
+        // The missingResourceScopes from the prompt details are from `getResourceServerInfo`,
+        // which contains resource scopes and organization resource scopes.
+        // We need to separate the organization resource scopes from the resource scopes.
+        // The "scopes" in `missingResourceScopes` do not have "id", so we have to rebuild the scopes list.
+        filterAndParseMissingResourceScopes({
+          resourceScopes: mergeResourceScopeRecords(
+            allMissingResourceScopes,
+            legacyRejectedResourceScopes
+          ),
+          envSet,
+          queries,
+          libraries,
+          userId: accountId,
+          applicationId: clientId,
+        }),
+      ]);
 
       ctx.body = {
         application,
         user: publicUserInfoGuard.parse(userInfo),
-        organizations: organizationsWithMissingResourceScopes,
+        ...conditional(isIncrementalOrganizationConsent && { organizationConsent: true as const }),
+        ...organizationConsentInfo,
         // Filter out the OIDC scopes that are not needed for the consent page.
         missingOIDCScope: missingOIDCScope?.filter(
           (scope) => scope !== 'openid' && scope !== 'offline_access'
