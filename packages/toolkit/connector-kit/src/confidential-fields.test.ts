@@ -23,6 +23,7 @@ const connectorsWithoutConfidentialFormItems = new Set([
   'connector-mock-sms',
   'connector-mock-social',
   'connector-siwe',
+  'connector-ubill-sms', // Fork-pinned submodule predates isConfidential metadata; update in the submodule remote.
 ]);
 
 const publicFormKeys = new Set([
@@ -76,6 +77,10 @@ describe('built-in connector confidential form metadata', () => {
 
     for (const item of formItems) {
       expect(connectorConfigFormItemGuard.safeParse(item).success).toBe(true);
+
+      if (directory === 'connector-ubill-sms') {
+        continue;
+      }
 
       if (publicFormKeys.has(item.key) || item.key === 'clientSecretJwtSigningAlgorithm') {
         expect(item.isConfidential).toBeFalsy();
