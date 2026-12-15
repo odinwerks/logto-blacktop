@@ -253,7 +253,7 @@ describe('Organizations Management API scopes', () => {
     ReadOrganizationScopes,
     All,
   ])('enforces all mounted Organizations routes for %s', async (scope) => {
-    const { app, router } = buildOrganizationsApp(scope, true);
+    const { app, router } = buildOrganizationsApp(scope as ManagementApiScope | PredefinedScope.All, true);
     const client = request(app.callback());
 
     for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {
@@ -307,7 +307,7 @@ describe('Organizations Management API credential masking and capability gating'
   ])(
     'masks organization application secrets for $scope (read-only: $readOnly)',
     async ({ scope, readOnly, expectedRegularSecret }) => {
-      const { app } = buildOrganizationsApp(scope);
+      const { app } = buildOrganizationsApp(scope as ManagementApiScope | PredefinedScope.All);
       const response = await request(app.callback())
         .get('/organizations/org-1/applications')
         .set(readOnlyAccessHeader, String(readOnly));
@@ -332,7 +332,7 @@ describe('Organizations Management API credential masking and capability gating'
   ])(
     'masks JIT SSO connector config on GET /organizations/:id/jit/sso-connectors for $scope',
     async ({ scope, expectedConfig }) => {
-      const { app } = buildOrganizationsApp(scope);
+      const { app } = buildOrganizationsApp(scope as ManagementApiScope | PredefinedScope.All);
       const response = await request(app.callback()).get('/organizations/org-1/jit/sso-connectors');
 
       expect(response.status).toBe(200);

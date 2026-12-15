@@ -140,7 +140,7 @@ describe('Webhooks Management API scopes', () => {
   it.each([ReadHooks, CreateHooks, UpdateHooks, DeleteHooks, All])(
     'enforces all mounted Hooks routes for %s',
     async (scope) => {
-      const { app, router } = buildHooksApp(scope, true);
+      const { app, router } = buildHooksApp(scope as ManagementApiScope | PredefinedScope.All, true);
       const client = request(app.callback());
 
       for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {
@@ -185,7 +185,7 @@ describe('Webhooks Management API credential masking and placeholder protection'
   ])(
     'masks signingKey and config.headers on GET /hooks and GET /hooks/:id for $scope',
     async ({ scope, expectedSigningKey, expectedHeaders }) => {
-      const { app } = buildHooksApp(scope);
+      const { app } = buildHooksApp(scope as ManagementApiScope | PredefinedScope.All);
       const listResponse = await request(app.callback()).get('/hooks');
       const getResponse = await request(app.callback()).get('/hooks/hook-1');
 

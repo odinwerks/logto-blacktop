@@ -178,7 +178,7 @@ describe('Users Management API route policies', () => {
   it.each([ReadUsers, CreateUsers, UpdateUsers, DeleteUsers, All])(
     'enforces all mounted Users routes for %s',
     async (scope) => {
-      const { app, router } = buildUsersApp(scope, true);
+      const { app, router } = buildUsersApp(scope as ManagementApiScope | PredefinedScope.All, true);
       const client = request(app.callback());
 
       for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {
@@ -219,7 +219,7 @@ describe('Users Management API credential exports', () => {
   it.each(credentialCases)(
     'applies the password hash export rules for $scope (read-only: $readOnly)',
     async ({ scope, readOnly }) => {
-      const { app } = buildUsersApp(scope);
+      const { app } = buildUsersApp(scope as ManagementApiScope | PredefinedScope.All);
       const client = request(app.callback());
       const header = String(readOnly);
       const listResponse = await client
@@ -250,7 +250,7 @@ describe('Users Management API credential exports', () => {
   it.each(credentialCases)(
     'applies the WebAuthn credential export rules for $scope (read-only: $readOnly)',
     async ({ scope, readOnly }) => {
-      const { app } = buildUsersApp(scope);
+      const { app } = buildUsersApp(scope as ManagementApiScope | PredefinedScope.All);
       const response = await request(app.callback())
         .get(`/users/${mockUser.id}/mfa-verifications?includeWebAuthnCredentials=true`)
         .set(readOnlyAccessHeader, String(readOnly));
@@ -271,7 +271,7 @@ describe('Users Management API credential exports', () => {
     { scope: ReadUsers, expectedValue: '******' },
     { scope: All, expectedValue: mockPat.value },
   ])('applies PAT value masking for $scope', async ({ scope, expectedValue }) => {
-    const { app } = buildUsersApp(scope);
+    const { app } = buildUsersApp(scope as ManagementApiScope | PredefinedScope.All);
     const response = await request(app.callback()).get(
       `/users/${mockUser.id}/personal-access-tokens`
     );
@@ -286,7 +286,7 @@ describe('Users Management API credential exports', () => {
   });
 
   it.each([ReadUsers, All])('denies PAT exports to read-only callers with %s', async (scope) => {
-    const { app } = buildUsersApp(scope);
+    const { app } = buildUsersApp(scope as ManagementApiScope | PredefinedScope.All);
     const response = await request(app.callback())
       .get(`/users/${mockUser.id}/personal-access-tokens`)
       .set(readOnlyAccessHeader, 'true');

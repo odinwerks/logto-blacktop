@@ -180,7 +180,7 @@ describe('Tokens and Verification Codes Management API scopes', () => {
     CreateSubjectTokens,
     All,
   ])('enforces all mounted Tokens & Verification Codes routes for %s', async (scope) => {
-    const { app, router } = buildTokensApp(scope, true);
+    const { app, router } = buildTokensApp(scope as ManagementApiScope | PredefinedScope.All, true);
     const client = request(app.callback());
 
     for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {
@@ -216,7 +216,7 @@ describe('One-time token credential masking and inline JIT organization guard', 
   ])(
     'masks token values on GET /one-time-tokens and GET /one-time-tokens/:id for $scope',
     async ({ scope, expectedToken }) => {
-      const { app } = buildTokensApp(scope);
+      const { app } = buildTokensApp(scope as ManagementApiScope | PredefinedScope.All);
       const listResponse = await request(app.callback()).get('/one-time-tokens');
       const getResponse = await request(app.callback()).get('/one-time-tokens/ott-1');
 
@@ -232,7 +232,7 @@ describe('One-time token credential masking and inline JIT organization guard', 
   it.each([ReadOneTimeTokens, All])(
     'preserves assertNotReadOnly denial on one-time token reads for %s',
     async (scope) => {
-      const { app } = buildTokensApp(scope);
+      const { app } = buildTokensApp(scope as ManagementApiScope | PredefinedScope.All);
       const listResponse = await request(app.callback())
         .get('/one-time-tokens')
         .set(readOnlyAccessHeader, 'true');
@@ -319,7 +319,7 @@ describe('One-time token credential masking and inline JIT organization guard', 
   ])(
     'keeps echoed token masked on POST /one-time-tokens/verify and PUT /one-time-tokens/:id/status for $scope',
     async ({ scope, expectedToken }) => {
-      const { app } = buildTokensApp(scope);
+      const { app } = buildTokensApp(scope as ManagementApiScope | PredefinedScope.All);
 
       const verifyResponse = await request(app.callback())
         .post('/one-time-tokens/verify')

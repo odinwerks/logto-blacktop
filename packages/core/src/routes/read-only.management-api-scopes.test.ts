@@ -286,7 +286,7 @@ describe('Remaining read-only Management API scopes', () => {
     ReadDashboard,
     All,
   ])('enforces all mounted routes across the 7 read-only domains for %s', async (scope) => {
-    const { app, router } = buildReadOnlyDomainsApp(scope);
+    const { app, router } = buildReadOnlyDomainsApp(scope as ManagementApiScope | PredefinedScope.All);
     const client = request(app.callback());
 
     for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {

@@ -73,7 +73,7 @@ describe('getI18nEmailTemplate', () => {
           findDefaultSignInExperience: mockFindDefault,
         },
       }),
-      { getClient: jest.fn() }
+      { getMessagingClient: jest.fn() }
     );
 
   beforeEach(() => {

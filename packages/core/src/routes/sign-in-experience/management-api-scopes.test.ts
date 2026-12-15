@@ -193,7 +193,7 @@ describe('Sign-in Experience Management API scopes', () => {
   it.each([ReadSignInExperience, UpdateSignInExperience, All])(
     'enforces all mounted Sign-in Experience domain routes for %s',
     async (scope) => {
-      const { app, router } = buildSieApp([scope], true);
+      const { app, router } = buildSieApp([scope as ManagementApiScope | PredefinedScope.All], true);
       const client = request(app.callback());
 
       for (const layer of router.stack.filter(({ methods }) => methods.length > 0)) {
