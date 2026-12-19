@@ -1,0 +1,8 @@
+services:
+  logto:
+    security_opt:
+      - no-new-privileges:true
+    build:
+      labels:
+        org.opencontainers.image.revision: "${BUILD_REVISION:-unknown}"
+      context: ./logto-server
