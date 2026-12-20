@@ -1,10 +1,10 @@
 {
   "services": {
     "logto": {
-      "image": "logto-server-logto@sha256:00973f0fb39fac437f1f4c98e5810acfcc8b20a45a10599ebbc39f49ef0f794f",
+      "image": "logto-server-logto@sha256:0343eb04645e345f0dfa00ecfca6589ec7273cac46409a6ad2358f52fedf331c",
       "pull_policy": "never",
       "labels": {
-        "org.opencontainers.image.revision": "59e3cf3649d44fcb9ed3a32143eed7c5833b259e"
+        "org.opencontainers.image.revision": "9ddedfe0ec06dec2d57475b95857edf7601f0046"
       }
     }
   }
