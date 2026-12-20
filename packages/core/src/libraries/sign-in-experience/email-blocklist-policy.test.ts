@@ -4,6 +4,7 @@ import { deduplicate } from '@silverhand/essentials';
 import RequestError from '#src/errors/RequestError/index.js';
 
 import {
+  hasDelegatedTopLevelDomain,
   parseEmailBlocklistPolicy,
   validateEmailAgainstBlocklistPolicy,
   isEmailBlocklistPolicyEnabled,
@@ -264,5 +265,33 @@ describe('isEmailBlocklistPolicyEnabled', () => {
 
   it('isEmailBlocklistPolicyEnabled should return false for an empty policy', () => {
     expect(isEmailBlocklistPolicyEnabled({})).toBe(false);
+  });
+});
+
+describe('hasDelegatedTopLevelDomain', () => {
+  it.each(['example.com', 'example.org', 'foo.ge', 'Foo.COM', 'mail.example.co.uk', 'example.გე'])(
+    'accepts %s',
+    (domain) => {
+      expect(hasDelegatedTopLevelDomain(domain)).toBe(true);
+    }
+  );
+
+  it.each(['example.con', 'example.comm', 'example.test', 'example.local', 'example.invalid', 'localhost', ''])(
+    'rejects %s',
+    (domain) => {
+      expect(hasDelegatedTopLevelDomain(domain)).toBe(false);
+    }
+  );
+});
+
+describe('validateEmailAgainstBlocklistPolicy top-level domain check', () => {
+  it('rejects an email whose top-level domain does not exist, even with an empty policy', async () => {
+    await expect(validateEmailAgainstBlocklistPolicy({}, 'someone@example.con')).rejects.toMatchError(
+      new RequestError({ code: 'session.email_blocklist.invalid_email', status: 422 })
+    );
+  });
+
+  it('accepts an email on a delegated top-level domain', async () => {
+    await expect(validateEmailAgainstBlocklistPolicy({}, 'someone@example.ge')).resolves.not.toThrow();
   });
 });

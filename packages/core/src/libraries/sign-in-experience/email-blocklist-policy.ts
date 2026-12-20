@@ -2,11 +2,14 @@ import { isEmailBlocklistItem, matchesEmailBlocklistItem } from '@logto/core-kit
 import { type EmailBlocklistPolicy } from '@logto/schemas';
 import { conditional, deduplicate } from '@silverhand/essentials';
 import { got } from 'got';
+import { domainToASCII } from 'node:url';
 import { z } from 'zod';
 
 import { EnvSet } from '#src/env-set/index.js';
 import RequestError from '#src/errors/RequestError/index.js';
 import assertThat from '#src/utils/assert-that.js';
+
+import { ianaTopLevelDomains } from './iana-tlds.js';
 
 const validateCustomEmailListFormat = (list: string[]) => {
   const invalidItems = new Set<string>();
@@ -33,6 +36,21 @@ const parseCustomEmailList = (list: string[]) => {
   }
 
   return deduplicated;
+};
+
+/**
+ * Whether the domain ends in a top-level domain from the IANA root zone list. Internationalized
+ * domains are compared in their punycode form, which is how the list stores IDN TLDs.
+ */
+export const hasDelegatedTopLevelDomain = (domain: string): boolean => {
+  const asciiDomain = domainToASCII(domain.trim()).replace(/\.$/, '');
+  const lastDot = asciiDomain.lastIndexOf('.');
+
+  if (lastDot <= 0) {
+    return false;
+  }
+
+  return ianaTopLevelDomains.has(asciiDomain.slice(lastDot + 1).toLowerCase());
 };
 
 /**
@@ -137,6 +155,13 @@ export const validateEmailAgainstBlocklistPolicy = async (
   const domain = email.split('@')[1];
 
   assertThat(domain, new RequestError('session.email_blocklist.invalid_email'));
+
+  // Reject addresses on top-level domains that are not delegated in the DNS root zone (typos such
+  // as `.con`, and reserved names such as `.test` or `.local`): no mail can ever be delivered there.
+  assertThat(
+    hasDelegatedTopLevelDomain(email.slice(email.lastIndexOf('@') + 1)),
+    new RequestError({ code: 'session.email_blocklist.invalid_email', status: 422 })
+  );
 
   // Guard email subaddressing if enabled
   if (blockSubaddressing) {
