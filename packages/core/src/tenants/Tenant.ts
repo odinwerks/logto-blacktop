@@ -264,8 +264,10 @@ export default class Tenant implements TenantContext {
       compose([
         koaExperienceSecurityHeaders(id, queries, mountedApps),
         async (ctx, next) => {
+          // Request device hints for subsequent API calls. Marking the model
+          // critical makes Chromium restart the entire authorization redirect
+          // chain on a first visit, before the experience can render.
           ctx.set('Accept-CH', 'sec-ch-ua-model, sec-ch-ua-platform-version');
-          ctx.set('Critical-CH', 'sec-ch-ua-model');
           await next();
         },
         koaExperienceSsr(this.libraries, queries),
